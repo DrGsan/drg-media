@@ -2,6 +2,12 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.7rc1] — 2026-11-24 — Family group catalog during storage interruptions
+
+- Return the active group catalog when optional message previews cannot be read from object storage.
+- Bound storage reads for the catalog previews independently of history and downloads.
+- Rebuild with the existing Compose settings. No migration or object rewrite is required.
+
 ## [1.14.6] — 2026-11-20 — Faster previews for copied groups
 
 - Reuse a decoded message object across group previews that reference the same object within a catalog batch.

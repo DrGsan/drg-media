@@ -10,6 +10,10 @@ from .db import groups, messages, media, outbox, garbage, runtime, group_profile
 from .details import Details
 
 
+class RoomPreviewsUnavailable(Exception):
+    pass
+
+
 class Archive(Details):
     def __init__(self, engine, objects):
         self.engine, self.objects = engine, objects
@@ -291,15 +295,26 @@ class Archive(Details):
 
     def room_previews(self, catalog):
         """One current message per active group, with shared metadata batches."""
+        from botocore.exceptions import BotoCoreError, ClientError
         from sqlalchemy import tuple_
         from .history_page import HistoryPage
+
+        deadline = time.monotonic() + 2
+        def preview_json(key):
+            if time.monotonic() >= deadline:
+                raise RoomPreviewsUnavailable
+            try:
+                return self.objects.read_json(key, preview=True)
+            except (BotoCoreError, ClientError, OSError, ValueError) as error:
+                raise RoomPreviewsUnavailable from error
+
         identities = [(group['id'], group['latest_message_id']) for group in catalog if group['latest_message_id']]
         result = {group['id']: None for group in catalog}
         with self.engine.connect() as c:
             for start in range(0, len(identities), 256):
                 rows = list(c.execute(select(messages).where(messages.c.deleted == False,
                     tuple_(messages.c.group_id, messages.c.id).in_(identities[start:start+256]))).mappings())
-                page = HistoryPage(self, c, rows, reuse_json=True)
+                page = HistoryPage(self, c, rows, reuse_json=True, read_json=preview_json)
                 for row in rows:
                     item = self.serialize(c, row, page=page)
                     result[row['group_id']] = {key: item[key] for key in ('id', 'created', 'sender', 'text')} | {

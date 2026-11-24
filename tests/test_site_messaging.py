@@ -173,9 +173,9 @@ def test_catalog_previews_reuse_shared_json_within_each_request(messaging, archi
     reads = []
     read_json = archive.objects.read_json
 
-    def counted(key):
+    def counted(key, **options):
         reads.append(key)
-        return read_json(key)
+        return read_json(key, **options)
 
     monkeypatch.setattr(archive.objects, 'read_json', counted)
 

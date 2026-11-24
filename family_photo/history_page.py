@@ -7,9 +7,9 @@ from .db import people, emoji_assets, media, outbox, site_parts, site_sends, sit
 
 
 class HistoryPage:
-    def __init__(self, archive, connection, rows, *, reuse_json=False):
+    def __init__(self, archive, connection, rows, *, reuse_json=False, read_json=None):
         self.rows = {(row['group_id'], row['id']):row for row in rows}
-        read_json = archive.objects.read_json
+        read_json = read_json or archive.objects.read_json
         # Catalog snapshots can share objects with their sources in this batch.
         self.read_json = cache(read_json) if reuse_json else read_json
         self.contents = {key:self.read_json(row['content_key']) for key,row in self.rows.items()}
