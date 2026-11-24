@@ -13,7 +13,7 @@ from werkzeug.exceptions import HTTPException
 from .config import Config
 from .db import database, groups, messages, media, runtime, outbox, metadata, people, emoji_assets,site_parts,site_sends
 from .objects import Objects
-from .archive import Archive
+from .archive import Archive, RoomPreviewsUnavailable
 from . import __version__
 
 
@@ -310,7 +310,10 @@ def create_app(config=None, archive=None):
                           for group in catalog
                           if controls.get(group['id'],{}).get('enabled') and controls[group['id']]['delete_at'] is None]
         if request.args.get('previews') == '1':
-            previews = archive.room_previews(items)
+            try:
+                previews = archive.room_previews(items)
+            except RoomPreviewsUnavailable:
+                return {'items': [group | {'last_message': None} for group in items], 'previews_available': False}
             items = [group | {'last_message': previews[group['id']]} for group in items]
         return {"items": items}
 

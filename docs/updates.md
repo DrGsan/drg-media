@@ -1,5 +1,16 @@
 # Updates and compatibility
 
+## 1.14.7
+
+When object storage cannot provide message previews, `GET /v1/groups?previews=1` can return the active group catalog with `previews_available: false` and `last_message: null`. Update DrG Space to 5.2.26 first so it can distinguish an unavailable preview from an empty group.
+
+No schema, object layout, Telegram session, or environment change is required. Use the same Compose files and volumes to rebuild the image and replace the API and worker:
+
+```sh
+docker compose build api
+docker compose up -d --no-deps api worker
+```
+
 ## 1.14.6
 
 Group catalog previews reuse shared message objects within each batch. The update uses the existing API, schema, environment, archive volumes and Telegram session. Run the subsequent update commands with the same Compose files to rebuild and update the API and worker together.

@@ -42,6 +42,30 @@ def test_catalog_previews_are_opt_in_and_follow_active_groups(client, archive):
     assert [g['id'] for g in client.get('/v1/groups?previews=1').json['items']] == ['-1002']
 
 
+def test_catalog_survives_object_store_outage_and_recovers(client, archive, monkeypatch):
+    from botocore.exceptions import EndpointConnectionError
+
+    archive.ingest('-1001', message(1, text='Current preview'))
+    archive.ingest('-1002', message(1, text='Disabled group'))
+    archive.registry.action('-1002', 'disable')
+
+    def unavailable(*args, **kwargs):
+        raise EndpointConnectionError(endpoint_url='http://127.0.0.1:9')
+
+    with monkeypatch.context() as outage:
+        outage.setattr(archive.objects, 'read_json', unavailable)
+        assert client.get('/v1/groups').status_code == 200
+        response = client.get('/v1/groups?previews=1')
+        assert response.status_code == 200
+        assert response.json['previews_available'] is False
+        assert [(g['id'], g['latest_message_id'], g['last_message']) for g in response.json['items']] == [('-1001', 1, None)]
+
+    response = client.get('/v1/groups?previews=1')
+    assert response.status_code == 200
+    assert response.json.get('previews_available', True) is True
+    assert response.json['items'][0]['last_message']['text'] == 'Current preview'
+
+
 def test_catalog_uses_site_author_and_original_text(client, archive, messaging):
     service, bot = messaging
     job = send(service, 'Site text')

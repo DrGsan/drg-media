@@ -19,13 +19,17 @@ class Objects:
         if config.storage == "local":
             self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         else:
+            preview_s3 = s3
             if s3 is None:
                 import boto3
                 from botocore.config import Config
-                s3 = boto3.client("s3", endpoint_url=config.endpoint or None, region_name=config.region,
-                    config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 3},
-                                  connect_timeout=5, read_timeout=30))
+                def s3_client(**settings):
+                    return boto3.client("s3", endpoint_url=config.endpoint or None, region_name=config.region,
+                        config=Config(s3={"addressing_style": "path"}, **settings))
+                s3 = s3_client(retries={"max_attempts": 3}, connect_timeout=5, read_timeout=30)
+                preview_s3 = s3_client(retries={"total_max_attempts": 1}, connect_timeout=.5, read_timeout=.75)
             self.s3 = s3
+            self.preview_s3 = preview_s3
 
     def key(self, key):
         if not re.fullmatch(r"[a-z]+/[a-f0-9]{32}", key):
@@ -145,8 +149,9 @@ class Objects:
             path.write_text(json.dumps(data, ensure_ascii=False))
             self.put_file(key, path, "application/json")
 
-    def read_json(self, key):
-        return json.loads(b"".join(self.read(key)))
+    def read_json(self, key, *, preview=False):
+        chunks = self.read(key, preview=True) if preview else self.read(key)
+        return json.loads(b"".join(chunks))
 
     def check(self):
         if self.config.storage == "s3":
@@ -185,7 +190,7 @@ class Objects:
             return (self.root / key).stat().st_size
         return self.s3.head_object(Bucket=self.config.bucket, Key=remote)["ContentLength"]
 
-    def read(self, key, start=0, end=None):
+    def read(self, key, start=0, end=None, *, preview=False):
         remote = self.key(key)
         if self.config.storage == "local":
             source = open(self.root / key, "rb")
@@ -194,7 +199,8 @@ class Objects:
             args = {"Bucket": self.config.bucket, "Key": remote}
             if start or end is not None:
                 args["Range"] = f"bytes={start}-{end if end is not None else ''}"
-            source = self.s3.get_object(**args)["Body"]
+            client = self.preview_s3 if preview else self.s3
+            source = client.get_object(**args)["Body"]
         remaining = None if end is None else end - start + 1
         try:
             while remaining is None or remaining > 0:
