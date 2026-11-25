@@ -1,5 +1,19 @@
 # Updates and compatibility
 
+## 1.14.9-rc.1
+
+The worker uses the configured group bot to look up public author profiles, including for older messages. It stores the lookup schedule in one new database table. Earlier messages pick up the updated label when reopened.
+
+Rebuild with the existing Compose settings and start the API first so it can create the table. Once the API is healthy, update the worker. Keep the existing database, volumes and environment.
+
+```sh
+docker compose build api
+docker compose up -d --no-deps --wait api
+docker compose up -d --no-deps worker
+```
+
+Telegram guarantees member lookups for other users when the bot is a group administrator. [Telegram Bot API documentation](https://core.telegram.org/bots/api#getchatmember)
+
 ## 1.14.8
 
 Rebuild the API and worker together. Author labels use the public Telegram profile associated with the same group. Archive data and the existing storage schema are retained. No environment change or migration is required. Use the existing Compose settings and volumes.

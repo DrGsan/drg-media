@@ -3,11 +3,13 @@ import time
 import logging
 from pathlib import Path
 from types import SimpleNamespace
+import httpx
 from sqlalchemy import select
 from telethon import functions,types,utils,errors
-from .db import people,emoji_assets,messages
+from .db import people,emoji_assets,messages,public_author_checks
 
-from .public_authors import public_name
+from .public_authors import known_name, public_name
+from .public_author_sync import PASS_SECONDS, due_authors, lookup_member
 
 class TelegramDetails:
     async def sync_people(self,gid):
@@ -17,7 +19,6 @@ class TelegramDetails:
         self.people_checked[gid]=stamp+300
         with self.archive.engine.connect() as c:
             rows=list(c.execute(select(messages.c.sender_id,messages.c.content_key).where(messages.c.group_id==gid,messages.c.deleted==False).order_by(messages.c.id.desc()).limit(50)).mappings())
-            saved={row['sender_id']:dict(row) for row in c.execute(select(people).where(people.c.group_id==gid)).mappings()}
         needed={row['sender_id'] for row in rows if row['sender_id'].lstrip('-').isdigit()}
         for row in rows:
             content=self.archive.objects.read_json(row['content_key'])
@@ -29,11 +30,23 @@ class TelegramDetails:
         for sid in sorted(needed-found)[:5]:
             try:entities.append(await self.client.get_entity(int(sid)))
             except (errors.UserIdInvalidError,ValueError):continue
+        profiles = {str(utils.get_peer_id(entity)): entity for entity in entities}
+        profiles = {sid: entity for sid, entity in profiles.items() if sid in needed}
+        if not profiles:
+            return
+        # The historical backfill can add many profile rows. Read only the
+        # bounded set whose names and pictures are being refreshed this pass.
+        with self.archive.engine.connect() as c:
+            saved = {row['sender_id']:row for row in c.execute(select(people).where(
+                people.c.group_id == gid, people.c.sender_id.in_(profiles))).mappings()}
+        unresolved = [sid for sid, entity in profiles.items() if not known_name(public_name(entity))]
+        if unresolved:
+            with self.archive.transaction() as c:
+                self.archive.require_active(c, gid)
+                self.archive.queue_public_authors(c, gid, unresolved)
         downloads=0
-        for entity in entities:
+        for sid, entity in profiles.items():
             self.ensure_active(gid)
-            sid=str(utils.get_peer_id(entity))
-            if sid not in needed:continue
             old=saved.get(sid,{});identity=str(getattr(getattr(entity,'photo',None),'photo_id','') or '')
             if identity==old.get('avatar_identity') and stamp-old.get('checked_at',0)<300:continue
             name=public_name(entity)
@@ -47,6 +60,38 @@ class TelegramDetails:
                 path=await self.client.download_profile_photo(entity,file=str(Path(temporary)/'sender.jpg'),download_big=False)
                 if path:self.archive.store_person_avatar(gid,sid,name,path,identity)
                 else:self.archive.save_person(gid,sid,name=name,avatar_key=None,avatar_identity=identity,checked_at=stamp)
+
+    async def sync_public_authors(self, gid, http=None):
+        stamp = int(time.time())
+        if not self.config.bot_token or self.public_authors_checked.get(gid, 0) > stamp:
+            return
+        self.public_authors_checked[gid] = stamp + PASS_SECONDS
+        if gid not in self.config.archive_group_ids:
+            return
+        target = self.config.telegram_id(gid)
+        if not str(target).startswith('-') or not str(target)[1:].isdecimal():
+            return
+        messaging = self.archive.site_messaging
+        if messaging.paused():
+            return
+        senders = due_authors(self.archive, gid, stamp)
+        if not senders:
+            return
+        async with httpx.AsyncClient(timeout=4, follow_redirects=False) as default:
+            for sid in senders:
+                if messaging.paused() or self.config.telegram_id(gid) != target:
+                    break
+                self.ensure_active(gid)
+                name, ttl = await lookup_member(http or default, messaging, int(target), int(sid))
+                if self.config.telegram_id(gid) != target:
+                    break
+                with self.archive.transaction() as c:
+                    self.archive.require_active(c, gid)
+                    if name:
+                        self.archive.observe_public_sender(c, gid, sid, name)
+                    c.execute(public_author_checks.update().where(
+                        public_author_checks.c.group_id == gid, public_author_checks.c.sender_id == sid
+                    ).values(next_check=int(time.time()) + ttl))
 
     async def sync_recent_details(self,gid,ids=None):
         self.ensure_active(gid)

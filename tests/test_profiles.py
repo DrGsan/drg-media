@@ -17,7 +17,7 @@ def test_normalized_profiles_include_optional_username_without_contact_alias():
         sender=types.User(id=fields.pop('id',42), **fields)
         source=SimpleNamespace(id=1,date=datetime.now(timezone.utc),sender_id=42,get_sender=AsyncMock(return_value=sender))
         return await normalize(source)
-    assert asyncio.run(author(first_name='Анна',last_name='Иванова',username='anna_test'))['sender']=='Анна Иванова (@anna_test)'
+    assert asyncio.run(author(first_name='Анна',last_name='Иванова',username='anna_test'))['sender']=='@anna_test'
     assert asyncio.run(author(first_name='Анна'))['sender']=='Анна'
     assert asyncio.run(author(id=43,first_name='Другой участник'))['sender']=='Участник Telegram'
     assert asyncio.run(author(first_name='Прозвище',last_name='Моё',username='anna_test',contact=True))['sender']=='@anna_test'

@@ -4,7 +4,7 @@ from pathlib import Path
 from sqlalchemy import select, and_
 from sqlalchemy.dialects import sqlite, postgresql
 from .public_authors import known_name, message_author, UNKNOWN_AUTHOR
-from .db import people, emoji_assets,garbage
+from .db import people, public_author_checks, emoji_assets,garbage
 
 class Details:
     def person_profile(self, c, gid, sid, page):
@@ -34,8 +34,21 @@ class Details:
         return result
 
     @staticmethod
+    def queue_public_authors(c, gid, sender_ids):
+        ids = {str(sid) for sid in sender_ids}
+        ids = sorted(sid for sid in ids if sid.isascii() and sid.isdecimal() and 0 < int(sid) < 2**52)
+        if ids:
+            insert = (postgresql if c.dialect.name == 'postgresql' else sqlite).insert
+            c.execute(insert(public_author_checks).on_conflict_do_nothing(
+                index_elements=[public_author_checks.c.group_id, public_author_checks.c.sender_id]),
+                [{'group_id':gid, 'sender_id':sid, 'next_check':0} for sid in ids])
+
+    @staticmethod
     def observe_public_sender(c, gid, sid, name):
-        if not str(sid).lstrip('-').isdigit() or not known_name(name):
+        if not known_name(name):
+            Details.queue_public_authors(c, gid, [sid])
+            return
+        if not str(sid).lstrip('-').isdigit():
             return
         insert = (postgresql if c.dialect.name == 'postgresql' else sqlite).insert
         statement = insert(people).values(group_id=gid, sender_id=str(sid), name=name)

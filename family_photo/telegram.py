@@ -141,7 +141,7 @@ class Synchronizer(TelegramDetails):
         self.missing = {}
         self.sources = OrderedDict()
         self.emoji_documents = OrderedDict()
-        self.details_checked={};self.people_checked={}
+        self.details_checked={};self.people_checked={};self.public_authors_checked={}
         self.catching_up = set()
         from .downloads import DownloadCache
         self.download_cache = DownloadCache(archive.objects)
@@ -752,7 +752,7 @@ class Synchronizer(TelegramDetails):
                     connection=registry.read()['groups'].get(gid,{}).get('connection',{}) if registry else {}
                     if connection.get('state') in {'migrated','access_lost'}:continue
                     await self.scan(gid)
-                    for enrich in (self.sync_people,self.sync_recent_details):
+                    for enrich in (self.sync_people,self.sync_public_authors,self.sync_recent_details):
                         try:await enrich(gid)
                         except (errors.FloodWaitError,errors.FloodPremiumWaitError,errors.AuthKeyError,errors.UnauthorizedError):raise
                         except Exception as error:log.warning('Message details refresh paused (%s)',type(error).__name__)
