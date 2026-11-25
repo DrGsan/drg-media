@@ -1,8 +1,13 @@
 # Updates and compatibility
 
-## 1.14.8-rc.1
+## 1.14.8
 
-Rebuild the API and worker together. Author labels use the public Telegram profile associated with the same group. Archive data and the existing storage schema are retained.
+Rebuild the API and worker together. Author labels use the public Telegram profile associated with the same group. Archive data and the existing storage schema are retained. No environment change or migration is required. Use the existing Compose settings and volumes.
+
+```sh
+docker compose build api
+docker compose up -d --no-deps api worker
+```
 
 ## 1.14.7
 
