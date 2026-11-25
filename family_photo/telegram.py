@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import httpx
 from sqlalchemy import select, and_
 from telethon import TelegramClient, events, utils, errors, functions, types
+from .public_authors import public_name
 from .db import groups, messages, media, outbox, people, emoji_assets
 
 log = logging.getLogger("family_photo.worker")
@@ -71,24 +72,16 @@ def telegram_client(config):
 
 async def normalize(message):
     sender = await message.get_sender()
-    profile = {key: getattr(sender, key, '') or '' for key in ('first_name', 'last_name', 'username')}
-    # A contact entity may contain this account's own saved alias. Do not publish it.
-    if getattr(sender, 'contact', False):
-        profile['first_name'] = profile['last_name'] = ''
-    name = utils.get_display_name(sender) if sender else "Неизвестный отправитель"
+    sender_id = getattr(message, 'sender_id', None)
+    if sender is not None and utils.get_peer_id(sender) != sender_id:
+        sender = None
     edited = getattr(message, "edit_date", None)
     album = getattr(message, "grouped_id", None)
     result = {"id": message.id, "created": int(message.date.timestamp()),
         "edited": int(edited.timestamp()) if edited else 0,
-        "sender_id": str(getattr(message, "sender_id", None) or ""), "sender": name or "Неизвестный отправитель",
+        "sender_id": str(sender_id or ""), "sender": public_name(sender),
         "text": getattr(message, "raw_text", "") or "", "album_id": str(album) if album else None,
         "reply_to": getattr(message, "reply_to_msg_id", None)}
-    if any(profile.values()):
-        name = ' '.join(profile[k].strip() for k in ('first_name', 'last_name') if profile[k].strip())
-        username = profile['username'].lstrip('@')
-        result['sender'] = (name + (' (@' + username + ')' if name else '@' + username) if username else name)
-    elif getattr(sender, 'contact', False):
-        result['sender'] = 'Автор не уточнён'
     result['custom_emojis']=[{'offset':entity.offset,'length':entity.length,'document_id':str(entity.document_id)} for entity in getattr(message,'entities',None) or [] if isinstance(entity,types.MessageEntityCustomEmoji) and not isinstance(message,EmojiMessage)]
     reactions=getattr(message,'reactions',None);result['reactions']=[]
     def reaction_key(value):

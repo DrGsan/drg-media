@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import event
 
 from conftest import photo
+from family_photo.public_authors import author_version, UNKNOWN_AUTHOR
 from family_photo.connection import source_status
 from family_photo.db import (bot_access, expirations, groups, media, messages,
                              site_parts, site_sends)
@@ -47,8 +48,8 @@ def test_message_states_use_bounded_queries_and_confirm_bot_sender(client,archiv
     states={row['id']:row for row in response.json['items']}
     assert len(states)==count
     assert states[1]=={'id':1,'edited':0,'fingerprint':'fp-1:site:'+'a'*32+':2'}
-    assert states[2]['fingerprint']=='fp-2'  # A different bot cannot claim this message.
-    assert states[count]['fingerprint']==f'fp-{count}'
+    assert states[2]['fingerprint']==author_version('fp-2',UNKNOWN_AUTHOR)  # A different bot cannot claim this message.
+    assert states[count]['fingerprint']==author_version(f'fp-{count}',UNKNOWN_AUTHOR)
     assert len(queries)<=4  # Group/expiry checks plus the batch, independent of ID count.
     with archive.engine.begin() as c:
         c.execute(site_sends.update().where(site_sends.c.id=='job').values(value=json.dumps({'revision':3})))

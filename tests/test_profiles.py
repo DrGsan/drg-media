@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from telethon import types
 from sqlalchemy import select
 from PIL import Image
 
@@ -13,14 +14,69 @@ from family_photo.telegram import normalize, Synchronizer
 
 def test_normalized_profiles_include_optional_username_without_contact_alias():
     async def author(**fields):
-        sender=SimpleNamespace(**fields)
+        sender=types.User(id=fields.pop('id',42), **fields)
         source=SimpleNamespace(id=1,date=datetime.now(timezone.utc),sender_id=42,get_sender=AsyncMock(return_value=sender))
         return await normalize(source)
     assert asyncio.run(author(first_name='Анна',last_name='Иванова',username='anna_test'))['sender']=='Анна Иванова (@anna_test)'
     assert asyncio.run(author(first_name='Анна'))['sender']=='Анна'
+    assert asyncio.run(author(id=43,first_name='Другой участник'))['sender']=='Участник Telegram'
     assert asyncio.run(author(first_name='Прозвище',last_name='Моё',username='anna_test',contact=True))['sender']=='@anna_test'
-    assert asyncio.run(author(first_name='Прозвище',contact=True))['sender']=='Автор не уточнён'
+    assert asyncio.run(author(first_name='Прозвище',contact=True))['sender']=='Участник Telegram'
 
+
+
+def test_public_sender_resolution_of_archived_and_new_messages(archive, client):
+    from conftest import photo
+    from family_photo.db import messages, people
+    gid, other = '-1001', '-1002'
+    sid = '42'
+    archive.ingest(gid, photo(1, sender='Частное имя', sender_id=sid))
+    archive.ingest(gid, photo(2, sender='Автор не уточнён', sender_id=sid))
+    archive.ingest(other, photo(1, sender='Имя другого источника', sender_id=sid))
+    with archive.engine.begin() as c:
+        # Pre-upgrade rows have a raw label with no assertion of provenance.
+        c.execute(people.delete().where(people.c.group_id==gid))
+
+    def senders(path):
+        return [item['sender'] for item in client.get('/v1/groups/'+gid+path).json['items']]
+
+    def preview():
+        return archive.room_previews([{'id':gid,'latest_message_id':2}])[gid]['sender']
+
+    assert senders('/messages') == senders('/media') == ['Участник Telegram']*2
+    assert preview() == 'Участник Telegram'
+    def message_state():
+        return client.post('/v1/groups/'+gid+'/message-states',json={'ids':[1]}).json['items'][0]['fingerprint']
+    old_state = message_state()
+    before = client.get('/v1/groups/'+gid+'/media-version').json['version']
+    archive.save_person(gid, sid, name='Мария Смирнова', avatar_key='avatars/'+'a'*32,
+                        avatar_identity='777', checked_at=1)
+    assert senders('/messages') == senders('/media') == ['Мария Смирнова']*2
+    assert preview() == 'Мария Смирнова'
+    assert client.get('/v1/groups/'+gid+'/media-version').json['version'] != before
+    item = client.get('/v1/groups/'+gid+'/messages/1').json
+    assert item['sender_avatar_version'] == '777'
+    assert message_state() == item['version'] != old_state
+    archive.save_person(gid, sid, name='Автор не уточнён', checked_at=2)
+    archive.ingest(gid, photo(3, sender='Участник Telegram', sender_id=sid))
+    assert senders('/messages') == ['Мария Смирнова']*3
+    archive.ingest(gid, photo(4, sender='@example_public', sender_id=sid))
+    assert senders('/messages') == ['@example_public']*4
+    assert archive.history(other)['items'][0]['sender'] == 'Имя другого источника'
+    with archive.engine.connect() as c:
+        assert c.execute(select(messages.c.sender).where(messages.c.group_id==gid,
+                         messages.c.id==1)).scalar_one() == 'Частное имя'
+
+
+def test_telegram_profile_sources_never_publish_personal_contact_names():
+    from family_photo.public_authors import UNKNOWN_AUTHOR, public_name
+    for flags in ({'contact': True}, {'mutual_contact': True}):
+        entity=types.User(id=42, first_name='Любимая', last_name='мама', **flags)
+        assert public_name(entity) == UNKNOWN_AUTHOR
+        entity.username='public_example'
+        assert public_name(entity) == '@public_example'
+    assert public_name(types.User(id=42, first_name='Мария', last_name='Смирнова')) == 'Мария Смирнова'
+    assert public_name(None) == UNKNOWN_AUTHOR
 
 def test_group_avatar_rename_change_removal_and_access(config, archive, client, tmp_path, monkeypatch):
     path=tmp_path/'avatar.png';Image.new('RGB',(40,40),'red').save(path)
@@ -108,3 +164,25 @@ def test_failed_replacement_keeps_old_avatar_and_updates_title_then_retries(conf
     asyncio.run(sync.sync_group_profile('-1001'))
     assert archive.group_profile('-1001')['avatar_identity']=='2'
     assert archive.group_profile('-1001')['avatar_key']!=old
+
+
+def test_unbound_export_labels_and_legacy_reaction_names_are_private(archive, client):
+    from conftest import photo
+    gid = '-1001'
+    reactions = [{'emoji':'👍','count':2,'people':[{'id':'11','name':'Личное прозвище'},
+                                                   {'id':'12','public_name':'Анна'}]}]
+    archive.ingest(gid,photo(1,sender='Моя мама',sender_id='export:abc',reactions=reactions))
+    item = client.get('/v1/groups/'+gid+'/messages/1').json
+    assert item['sender'] == 'Участник Telegram'
+    assert item['reactions'][0]['people'] == [{'id':'11','name':'Участник Telegram'},{'id':'12','name':'Анна'}]
+    assert client.get('/v1/groups/'+gid+'/media').json['items'][0]['sender'] == 'Участник Telegram'
+
+
+def test_channel_public_title_belongs_to_author_peer():
+    channel = types.Channel(id=77, title='Канал проекта', photo=types.ChatPhotoEmpty(),
+                            date=datetime.now(timezone.utc), broadcast=True)
+    message = SimpleNamespace(id=1, date=channel.date, sender_id=-1000000000077,
+                              get_sender=AsyncMock(return_value=channel))
+    assert asyncio.run(normalize(message))['sender'] == 'Канал проекта'
+    message.sender_id = 77
+    assert asyncio.run(normalize(message))['sender'] == 'Участник Telegram'

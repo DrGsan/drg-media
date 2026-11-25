@@ -13,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 from .config import Config
 from .db import database, groups, messages, media, runtime, outbox, metadata, people, emoji_assets,site_parts,site_sends
 from .objects import Objects
+from .public_authors import message_author
 from .archive import Archive, RoomPreviewsUnavailable
 from . import __version__
 
@@ -424,12 +425,14 @@ def create_app(config=None, archive=None):
             return archive.serialize(c, row)
 
     def gallery_query(gid):
-        return select(media, messages.c.album_id, messages.c.sender).join(messages,
+        return select(media, messages.c.album_id).join(messages,
             and_(messages.c.group_id == media.c.group_id, messages.c.id == media.c.message_id)
         ).where(and_(media.c.group_id == gid, messages.c.deleted == False, media.c.kind.in_(['photo','video'])))
 
     def gallery_window(gid):
-        query = gallery_query(gid)
+        query = gallery_query(gid).outerjoin(people, and_(
+            people.c.group_id == messages.c.group_id, people.c.sender_id == messages.c.sender_id)
+        ).add_columns(messages.c.sender_id, people.c.name.label('profile_name'))
         until = number('until', 0, 253402300799)
         return query.where(media.c.created < until) if until else query
 
@@ -474,7 +477,8 @@ def create_app(config=None, archive=None):
         if len(rows)>10000:return {'version':None}
         digest=hashlib.sha256()
         for row in (rows if through else rows[:60]):
-            visible=archive.serial_media(row)|{k:row[k] for k in ('album_id','sender','identity','object_key','thumb_key')}
+            visible=archive.serial_media(row)|{k:row[k] for k in ('album_id','identity','object_key','thumb_key')}
+            visible['sender'] = message_author(row['sender_id'], row['profile_name'])
             digest.update(json.dumps(visible,sort_keys=True,separators=(',',':')).encode())
             digest.update(b'\n')
         digest.update(b'more' if older else b'end')
@@ -490,7 +494,7 @@ def create_app(config=None, archive=None):
             if before:
                 query = query.where(media.c.message_id < before)
             rows = list(c.execute(query.order_by(media.c.message_id.desc()).limit(limit + 1)).mappings())
-            return {"items": [archive.serial_media(row) | {"album_id": row["album_id"], "sender": row["sender"]}
+            return {"items": [archive.serial_media(row) | {"album_id": row["album_id"], "sender": message_author(row["sender_id"], row["profile_name"])}
                               for row in rows[:limit]], "more": len(rows) > limit}
 
     @app.get("/v1/groups/<gid>/media/<fid>")

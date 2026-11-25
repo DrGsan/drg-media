@@ -11,7 +11,7 @@ from sqlalchemy import event, select
 from .db import group_management
 
 REVISION_ID = 'message-cache-generation'
-TRACKED_TABLES = {'telegram_messages', 'telegram_site_parts', 'telegram_site_sends'}
+TRACKED_TABLES = {'telegram_messages', 'telegram_people', 'telegram_site_parts', 'telegram_site_sends'}
 MAX_ENTRY_BYTES = 512 * 1024
 COOLDOWN_SECONDS = 5
 

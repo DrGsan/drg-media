@@ -8,6 +8,7 @@ from sqlalchemy import select, and_, or_, func, case
 from sqlalchemy.exc import IntegrityError
 from .db import groups, messages, media, outbox, garbage, runtime, group_profiles, people, emoji_assets, expirations, export_files, export_jobs,site_uploads,site_sends
 from .details import Details
+from .public_authors import author_version
 
 
 class RoomPreviewsUnavailable(Exception):
@@ -153,6 +154,7 @@ class Archive(Details):
                     sender_id=str(data["sender_id"]), sender=data["sender"], album_id=data.get("album_id"),
                     reply_to=data.get("reply_to"), content_key=key, fingerprint=fingerprint, deleted=False)
                 try:
+                    self.observe_public_sender(c, gid, data['sender_id'], data['sender'])
                     if old:
                         c.execute(messages.update().where(condition).values(**values))
                         self.gc(c, old["content_key"])
@@ -324,15 +326,15 @@ class Archive(Details):
 
     def serialize(self, c, row, *, page=None):
         result = {k: row[k] for k in ("id", "group_id", "created", "edited", "sender_id", "sender", "album_id", "reply_to")}
-        result['version'] = row['fingerprint']
         content = page.contents[row['group_id'],row['id']] if page is not None else self.objects.read_json(row["content_key"])
         result["text"] = content["text"]
         result.update({k:content[k] for k in ('content_type','duration','waveform','sticker_emoji','custom_emoji','custom_emojis','reactions') if k in content})
         sent = page.authors.get((row['group_id'],row['id'])) if page is not None else c.execute(select(outbox.c.author).where(and_(outbox.c.group_id == row["group_id"],
             outbox.c.message_id == row["id"], outbox.c.state == "delivered"))).scalar()
+        result.update(self.person(c, row, page=page))
+        result['version'] = author_version(row['fingerprint'], result['sender'])
         if sent:
             result["sender"] = sent + " · с сайта"
-        result.update(self.person(c,row['group_id'],row['sender_id'],page=page))
         result['custom_emojis']=[{**entry,**self.emoji(c,row['group_id'],entry['document_id'],page=page)} for entry in result.get('custom_emojis',[])]
         result['reactions']=[{**reaction,'people':[self.reactor(c,row['group_id'],person,page=page) for person in reaction.get('people',[])],**({'custom_emoji':self.emoji(c,row['group_id'],reaction['document_id'],page=page)} if reaction.get('document_id') else {})} for reaction in result.get('reactions',[])]
         items = page.media.get((row['group_id'],row['id']), ()) if page is not None else c.execute(select(media).where(

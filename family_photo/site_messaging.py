@@ -10,7 +10,8 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy import select,and_,or_,func
-from .db import bot_access,site_sends,site_uploads,site_parts,messages,media,group_management,groups,garbage
+from .public_authors import author_version, message_author
+from .db import people, bot_access,site_sends,site_uploads,site_parts,messages,media,group_management,groups,garbage
 
 MAX_FILE=50*1024*1024
 EDIT_SECONDS=86400
@@ -373,8 +374,9 @@ class SiteMessaging:
     def message_states(self,c,gid,ids):
         """Join confirmed bot bindings without a query for each notification."""
         rows=c.execute(select(messages.c.id,messages.c.edited,messages.c.fingerprint,
-            messages.c.sender_id,site_parts.c.bot_id,site_sends.c.id.label('send_id'),
-            site_sends.c.actor_id,site_sends.c.value).select_from(messages.outerjoin(site_parts,
+            messages.c.sender_id,people.c.name,site_parts.c.bot_id,site_sends.c.id.label('send_id'),
+            site_sends.c.actor_id,site_sends.c.value).select_from(messages.outerjoin(people,
+                and_(people.c.group_id==messages.c.group_id,people.c.sender_id==messages.c.sender_id)).outerjoin(site_parts,
                 and_(site_parts.c.group_id==messages.c.group_id,site_parts.c.message_id==messages.c.id))
             .outerjoin(site_sends,site_sends.c.id==site_parts.c.send_id)).where(
                 messages.c.group_id==gid,messages.c.deleted==False,messages.c.id.in_(ids))).mappings()
@@ -385,6 +387,8 @@ class SiteMessaging:
                 if row['send_id'] is None:raise MessagingError('message_not_found',404)
                 job={'actor_id':row['actor_id']}|json.loads(row['value'])
                 version=str(version)+':site:'+job['actor_id']+':'+str(job['revision'])
+            else:
+                version=author_version(version,message_author(row['sender_id'],row['name']))
             result.append({'id':row['id'],'edited':row['edited'],'fingerprint':version})
         return result
 

@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.8-rc.1
+
+Rebuild the API and worker together. Author labels use the public Telegram profile associated with the same group. Archive data and the existing storage schema are retained.
+
 ## 1.14.7
 
 When object storage cannot provide message previews, `GET /v1/groups?previews=1` can return the active group catalog with `previews_available: false` and `last_message: null`. Update DrG Space to 5.2.26 first so it can distinguish an unavailable preview from an empty group.

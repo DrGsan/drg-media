@@ -7,10 +7,7 @@ from sqlalchemy import select
 from telethon import functions,types,utils,errors
 from .db import people,emoji_assets,messages
 
-def public_name(entity):
-    # The reader's saved contact names must never become shared author names.
-    if getattr(entity,'contact',False):return '@'+entity.username if getattr(entity,'username',None) else 'Автор не уточнён'
-    return utils.get_display_name(entity) or ('@'+entity.username if getattr(entity,'username',None) else 'Неизвестный отправитель')
+from .public_authors import public_name
 
 class TelegramDetails:
     async def sync_people(self,gid):
@@ -76,7 +73,7 @@ class TelegramDetails:
                     authors={}
                     for item in response.reactions:
                         reaction=item.reaction;key=('custom:'+str(reaction.document_id)) if isinstance(reaction,types.ReactionCustomEmoji) else reaction.emoticon if isinstance(reaction,types.ReactionEmoji) else '⭐'
-                        sid=str(utils.get_peer_id(item.peer_id));authors.setdefault(key,[]).append({'id':sid,'name':profiles.get(sid,'Участник Telegram')})
+                        sid=str(utils.get_peer_id(item.peer_id));authors.setdefault(key,[]).append({'id':sid,'public_name':profiles.get(sid)})
                 except (errors.ChatAdminRequiredError,errors.MessageIdInvalidError):pass
             await self.apply(gid,message,reaction_people=authors)
 

@@ -23,7 +23,7 @@ def test_history_metadata_queries_are_bounded_for_a_hundred_messages(archive,cli
         if rich:content['reactions']=[{'emoji':'👍','count':4,'people':[{'id':str(i)} for i in range(4)]}]
         archive.ingest('-1001',content)
     with archive.engine.begin() as c:
-        c.execute(people.insert(),[dict(group_id='-1001',sender_id=str(i),name='Synthetic',checked_at=0) for i in range(20)])
+        c.execute(people.update().where(people.c.group_id=='-1001').values(name='Synthetic'))
     calls=[]
     def counted(c,cur,sql,params,context,many):calls.append(sql)
     event.listen(archive.engine,'before_cursor_execute',counted)
@@ -41,7 +41,7 @@ def test_group_scoped_people_emoji_reactions_and_refresh_match_individual_messag
             reactions=[{'emoji':'👍','count':2,'people':[{'id':'42'},{'id':'404'}]},
                        {'document_id':'8','count':1,'people':[{'id':'42'}]}]))
         with archive.engine.begin() as c:
-            c.execute(people.insert().values(group_id=gid,sender_id='42',name=name,avatar_identity=name,avatar_key='avatars/'+'a'*32,checked_at=0))
+            c.execute(people.update().where(people.c.group_id==gid,people.c.sender_id=='42').values(name=name,avatar_identity=name,avatar_key='avatars/'+'a'*32,checked_at=0))
             c.execute(emoji_assets.insert().values(group_id=gid,document_id='7',mime='image/png',state='ready'))
             c.execute(group_management.insert().values(id=reaction_key(gid,1),value=json.dumps({'group_id':gid,'message_id':1,
                 'revision':1,'state':'delivered','applied':'👍','emoji':'👍','bot_id':'42'})))
