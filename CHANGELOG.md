@@ -2,6 +2,12 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.8] — 2026-11-26 — Verified Telegram author names
+
+- Use public Telegram profiles from the same group when displaying authors of family messages and media.
+- Display a neutral participant label when the public identity cannot be verified.
+- Rebuild the API and worker with the current Compose settings.
+
 ## [1.14.7] — 2026-11-24 — Family group catalog during storage interruptions
 
 - Return the active group catalog when optional message previews cannot be read from object storage.
