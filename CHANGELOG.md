@@ -2,10 +2,11 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
-## [1.14.9-rc.1] — 2026-11-26 — Telegram names in family chats
+## [1.14.9] — 2026-11-26 — Telegram names in family chats
 
 - Show the Telegram username when available. For people without one, show their public first name and surname, or just their first name.
 - Refresh author labels on older messages when the group bot can verify a profile.
+- Update the API before the worker to create the lookup schedule table. Use the existing Compose settings and volumes.
 
 ## [1.14.8] — 2026-11-26 — Verified Telegram author names
 

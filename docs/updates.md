@@ -1,6 +1,6 @@
 # Updates and compatibility
 
-## 1.14.9-rc.1
+## 1.14.9
 
 The worker uses the configured group bot to look up public author profiles, including for older messages. It stores the lookup schedule in one new database table. Earlier messages pick up the updated label when reopened.
 
