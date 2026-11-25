@@ -1,5 +1,5 @@
 from sqlalchemy import (MetaData, Table, Column, String, BigInteger, Integer,
-                        Boolean, Text, UniqueConstraint, create_engine, event)
+                        Boolean, Text, Index, UniqueConstraint, create_engine, event)
 from sqlalchemy.pool import StaticPool
 
 metadata = MetaData()
@@ -57,6 +57,10 @@ people = Table("telegram_people", metadata,
     Column("group_id", String(32), primary_key=True), Column("sender_id", String(40), primary_key=True),
     Column("name", Text, nullable=False, default=""), Column("avatar_key", String(200)),
     Column("avatar_identity", String(80)), Column("checked_at", BigInteger, nullable=False, default=0))
+public_author_checks = Table("telegram_public_author_checks", metadata,
+    Column("group_id", String(32), primary_key=True), Column("sender_id", String(40), primary_key=True),
+    Column("next_check", BigInteger, nullable=False, default=0),
+    Index("ix_telegram_public_author_due", "group_id", "next_check", "sender_id"))
 emoji_assets = Table("telegram_emoji_assets", metadata,
     Column("group_id", String(32), primary_key=True), Column("document_id", String(32), primary_key=True),
     Column("mime", String(120), nullable=False, default=""), Column("object_key", String(200)), Column("thumb_key", String(200)),

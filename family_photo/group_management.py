@@ -5,7 +5,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from sqlalchemy import select, func
-from .db import group_management, groups, messages, media, outbox, group_profiles, people, emoji_assets, garbage, expirations,site_sends,site_uploads,site_parts,bot_access
+from .db import group_management, groups, messages, media, outbox, group_profiles, people, emoji_assets, garbage, expirations,site_sends,site_uploads,site_parts,bot_access,public_author_checks
 
 PERIOD = 7 * 86400
 
@@ -185,6 +185,8 @@ class Registry:
                         c.execute(table.delete().where(table.c.group_id == gid))
                     c.execute(expirations.delete().where(expirations.c.group_id == gid))
                     c.execute(site_parts.delete().where(site_parts.c.group_id==gid))
+                    c.execute(public_author_checks.delete().where(public_author_checks.c.group_id==gid))
+                    c.execute(group_management.delete().where(group_management.c.id=='authors:'+gid))
                     c.execute(bot_access.delete().where(bot_access.c.group_id==gid))
                     for reaction in c.execute(select(group_management).where(group_management.c.id.like('react:%'))).mappings().all():
                         if json.loads(reaction['value']).get('group_id')==gid:c.execute(group_management.delete().where(group_management.c.id==reaction['id']))
