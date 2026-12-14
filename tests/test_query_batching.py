@@ -27,6 +27,73 @@ def selects(engine):
         event.remove(engine,'before_cursor_execute',record)
 
 
+def test_storage_size_is_one_query_and_matches_each_relation(archive, client):
+    if archive.engine.dialect.name != 'postgresql':
+        pytest.skip('PostgreSQL relation sizes only')
+    from sqlalchemy import text
+    from family_photo.db import metadata
+
+    with archive.engine.connect() as c:
+        expected = sum(c.execute(text('SELECT pg_total_relation_size(to_regclass(:name))'),
+                                 {'name': name}).scalar_one() for name in metadata.tables)
+    with selects(archive.engine) as queries:
+        assert client.get('/v1/storage').json['database_bytes'] == expected
+        assert client.get('/v1/storage').json['database_bytes'] == expected
+    assert sum('pg_total_relation_size' in query for query in queries) == 1
+
+
+@pytest.mark.parametrize('count', [1, 100])
+def test_export_sweep_and_lists_do_not_read_each_job(archive, app, client, count):
+    from family_photo.db import export_jobs
+
+    stamp = int(time.time())
+    with archive.engine.begin() as c:
+        c.execute(export_jobs.insert(), [
+            dict(id=f'{i:032x}', actor_id=('a' if i % 2 == 0 else 'b') * 32,
+                 value=json.dumps(dict(state='cleaned', cleaned_at=stamp, request_id=str(i),
+                                       groups=['-1001'], file_dates=[stamp])))
+            for i in range(count)])
+    with selects(archive.engine) as queries:
+        assert app.extensions['exports'].tick() is False
+    assert len(queries) == 1
+    assert app.extensions['exports'].list(None) == []
+    with selects(archive.engine) as queries:
+        items = client.get('/v1/exports?actor_id='+'a'*32).json['items']
+    assert len(queries) == 2
+    assert {item['id'] for item in items} == {f'{i:032x}' for i in range(0, count, 2)}
+    assert all(not {'actor_id', 'object_key', 'request_id', 'file_dates'} & item.keys() for item in items)
+    with selects(archive.engine) as queries:
+        assert client.get('/v1/admin/exports').json['items'] == []
+    assert len(queries) == 2
+
+
+def test_export_checks_both_groups_again_before_each_download_chunk(archive, app, client, monkeypatch):
+    from family_photo.db import export_jobs
+
+    jobs = app.extensions['exports']
+    jid, actor = '1'*32, 'a'*32
+    with archive.engine.begin() as c:
+        c.execute(export_jobs.insert().values(
+            id=jid, actor_id=actor, object_key='exports/'+jid,
+            value=json.dumps(dict(state='ready', expires=int(time.time())+600,
+                                  groups=['-1001', '-1002'], size=6))))
+    with selects(archive.engine) as queries:
+        assert jobs.tick() is False
+    assert len(queries) == 2
+
+    def chunks(*args):
+        yield b'abc'
+        jobs.registry.action('-1002', 'disable')
+        yield b'def'
+
+    monkeypatch.setattr(archive.objects, 'read', chunks)
+    url = f'/v1/exports/{jid}/download?actor_id={actor}'
+    assert client.get(url).data == b'abc'
+    assert client.get(url).status_code == 410
+    jobs.maintain()
+    assert jobs.read(jid)['error'] == 'group_unavailable'
+
+
 @pytest.mark.parametrize('count',[10,1000])
 def test_message_states_use_bounded_queries_and_confirm_bot_sender(client,archive,app,count,monkeypatch):
     with archive.engine.begin() as c:

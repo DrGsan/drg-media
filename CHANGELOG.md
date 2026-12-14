@@ -2,6 +2,13 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.10] — 2026-12-14 — Lighter archive and chat updates
+
+- Load chat updates and export lists in batches. Continue checking group access during each download.
+- Skip unnecessary archive scans when no partial downloads exist and avoid reading old reactions for messages without reactions.
+- Read shared previews once per repair batch and check animated sticker sizes while opening them.
+- Reduce work when calculating local storage and PostgreSQL database usage.
+
 ## [1.14.9] — 2026-11-26 — Telegram names in family chats
 
 - Show the Telegram username when available. For people without one, show their public first name and surname, or just their first name.

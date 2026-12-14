@@ -48,13 +48,19 @@ class Registry:
         c.execute(group_management.update().where(group_management.c.id == 'registry').values(value=json.dumps(state)))
 
     def require_write(self, c, gid):
-        value = self.read(c, lock=True)['groups'].get(gid)
-        if not value or not value['enabled'] or value['delete_at'] is not None:
+        if not self.all_active([gid], state=self.read(c, lock=True)):
             raise GroupInactive('group_inactive')
 
     def active(self, gid):
-        value = self.read()['groups'].get(gid)
-        return bool(value and value['enabled'] and value['delete_at'] is None)
+        return self.all_active([gid])
+
+    def all_active(self, gids, *, state=None):
+        controls = (self.read() if state is None else state)['groups']
+        for gid in gids:
+            value = controls.get(gid)
+            if not value or not value['enabled'] or value['delete_at'] is not None:
+                return False
+        return True
 
     def catalog(self):
         state = self.read()

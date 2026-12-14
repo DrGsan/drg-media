@@ -12,6 +12,7 @@ import uuid
 from contextlib import suppress, ExitStack
 from contextvars import ContextVar
 from collections import OrderedDict
+from itertools import batched
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -300,7 +301,7 @@ class Synchronizer(TelegramDetails):
                 key='custom:'+reaction['document_id'] if reaction.get('document_id') else reaction.get('emoji')
                 if key in reaction_people:
                     reaction['people']=reaction_people[key];reaction['complete']=len(reaction['people'])>=reaction['count']
-        if previous and reaction_people is None and previous.get('content_key'):
+        if previous and reaction_people is None and previous.get('content_key') and data.get('reactions'):
             retained=self.archive.objects.read_json(previous['content_key']).get('reactions',[])
             for reaction in data.get('reactions',[]):
                 old=next((r for r in retained if r.get('emoji')==reaction.get('emoji') and r.get('document_id')==reaction.get('document_id') and r.get('count')==reaction.get('count') and r.get('complete')),None)
@@ -671,9 +672,14 @@ class Synchronizer(TelegramDetails):
             if missing: raise ValueError('configured_telegram_group_unavailable')
 
     def clean_downloads(self):
-        with self.archive.engine.connect() as c:
-            ready = set(c.execute(select(media.c.identity).where(and_(
-                media.c.state == 'ready', media.c.object_key.is_not(None)))).scalars())
+        candidates = self.download_cache.checkpoint_identities()
+        ready = set()
+        if candidates:
+            with self.archive.engine.connect() as c:
+                for batch in batched(candidates, 500):
+                    ready.update(c.execute(select(media.c.identity).distinct().where(
+                        media.c.identity.in_(batch), media.c.state == 'ready',
+                        media.c.object_key.is_not(None))).scalars())
         return self.download_cache.clean(ready)
 
     def ensure_active(self, gid):

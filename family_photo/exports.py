@@ -79,6 +79,20 @@ class Exports:
     def __init__(self, archive, registry):
         self.archive, self.registry = archive, registry
 
+    @staticmethod
+    def decode(row):
+        return json.loads(row['value']) | {
+            'id': row['id'], 'actor_id': row['actor_id'], 'object_key': row['object_key']}
+
+    def iter_jobs(self, c, actor=None):
+        query = select(export_jobs)
+        if actor is not None:
+            query = query.where(export_jobs.c.actor_id == actor)
+        # A job can include timestamps for a large ZIP. Never collect all manifests.
+        with c.execute(query.execution_options(yield_per=16)) as rows:
+            for row in rows.mappings():
+                yield self.decode(row)
+
     def read(self, jid, c=None, lock=False):
         if c is None:
             with self.archive.engine.connect() as connection: return self.read(jid, connection)
@@ -86,7 +100,7 @@ class Exports:
         if lock: query = query.with_for_update()
         row = c.execute(query).mappings().first()
         if not row: raise KeyError(jid)
-        return json.loads(row['value']) | {'id':jid, 'actor_id':row['actor_id'], 'object_key':row['object_key']}
+        return self.decode(row)
 
     @staticmethod
     def save(c, job):
@@ -101,22 +115,26 @@ class Exports:
         self.archive.expire_messages()
         with self.registry.edit() as (c, state):
             # Registry lock serializes deduplication and snapshotting with all source writes.
-            for row in c.execute(select(export_jobs).where(export_jobs.c.actor_id == actor)).mappings():
-                previous = json.loads(row['value'])
+            pending = ready = 0
+            for previous in self.iter_jobs(c):
+                active = previous['state'] in {'queued','running'}
+                pending += active
+                ready += previous['state'] == 'ready' and previous['expires'] > time.time()
+                if previous['actor_id'] != actor:
+                    continue
                 if previous['request_id'] == request_id:
                     if previous['groups'] != gids or previous['videos'] != videos: raise ValueError('request_conflict')
-                    return self.public(self.read(row['id'], c))
-                if previous['groups'] == gids and previous['videos'] == videos and previous['state'] in {'queued','running'}:
-                    return self.public(self.read(row['id'], c))
-            jobs = [json.loads(row) for row in c.execute(select(export_jobs.c.value)).scalars()]
-            if sum(j['state'] in {'queued','running'} for j in jobs) >= 3: raise ValueError('queue_full')
-            if sum(j['state'] == 'ready' and j['expires'] > time.time() for j in jobs) >= 20: raise ValueError('exports_full')
+                    return self.public(previous)
+                if active and previous['groups'] == gids and previous['videos'] == videos:
+                    return self.public(previous)
+            if pending >= 3: raise ValueError('queue_full')
+            if ready >= 20: raise ValueError('exports_full')
+            if not self.registry.all_active(gids, state=state):
+                raise GroupInactive('group_inactive')
             manifest = []
             file_dates = []
             incomplete = False
             for gid in gids:
-                control = state['groups'].get(gid)
-                if not control or not control['enabled'] or control['delete_at'] is not None: raise GroupInactive('group_inactive')
                 group = c.execute(select(groups).where(groups.c.id == gid)).mappings().one()
                 incomplete |= not group['history_complete']
                 query = select(media).where(media.c.group_id == gid, media.c.kind.in_(['photo','video'] if videos else ['photo'])).order_by(media.c.message_id)
@@ -139,8 +157,10 @@ class Exports:
             return self.public(job)
 
     def list(self, actor):
+        if actor is None:
+            return []
         with self.archive.engine.connect() as c:
-            return [self.public(self.read(jid,c)) for jid in c.execute(select(export_jobs.c.id).where(export_jobs.c.actor_id == actor)).scalars()]
+            return [self.public(job) for job in self.iter_jobs(c, actor)]
 
     def retire(self, jid, reason):
         with self.archive.transaction() as c:
@@ -161,41 +181,63 @@ class Exports:
             job['object_key']=None
         Exports.save(c,job)
 
-    def maintain(self):
-        with self.archive.engine.connect() as c: ids = list(c.execute(select(export_jobs.c.id)).scalars())
-        for jid in ids:
-            job = self.read(jid)
-            if job['state'] in {'queued','running','ready'}:
-                if not all(self.registry.active(gid) for gid in job['groups']): self.retire(jid,'group_unavailable')
-                elif job['state'] == 'ready' and job['expires'] <= time.time(): self.retire(jid,'expired')
-            job = self.read(jid)
+    def _cleanup(self, jid, reason):
+        # The API and the worker can sweep concurrently. Re-read only candidates
+        # under lock, in the same registry -> job order as create/build.
+        with self.archive.transaction() as c:
+            if reason == 'group_unavailable':
+                state = self.registry.read(c, lock=True)
+            try:
+                job = self.read(jid, c, lock=True)
+            except KeyError:
+                return  # Another sweep already removed the tombstone.
+            if reason == 'group_unavailable' and not self.registry.all_active(job['groups'], state=state):
+                self.retire_in(self.archive, c, job, reason)
+            elif job['state'] == 'ready' and job['expires'] <= time.time():
+                self.retire_in(self.archive, c, job, 'expired')
             if job['state'] == 'cleaning':
-                key = job['object_key']
-                with self.archive.transaction() as c:
-                    # Unreference output before GC. Keep the durable key until confirmed gone.
-                    c.execute(export_jobs.update().where(export_jobs.c.id == jid).values(object_key=None))
-                    job['cleanup_key'] = key or job.get('cleanup_key')
-                    job['object_key'] = None
-                    key = job['cleanup_key']
-                    if not key or not c.execute(select(garbage).where(garbage.c.key == key)).first():
-                        job.update(state='cleaned', cleaned_at=int(time.time()))
-                    self.save(c,job)
+                # Keep the durable key until GC confirms the object is gone.
+                key = job['object_key'] or job.get('cleanup_key')
+                job.update(object_key=None, cleanup_key=key)
+                if not key or not c.execute(select(garbage.c.key).where(garbage.c.key == key)).first():
+                    job.update(state='cleaned', cleaned_at=int(time.time()))
+                self.save(c, job)
             elif job['state'] == 'cleaned' and job['cleaned_at'] < time.time()-86400:
-                with self.archive.transaction() as c: c.execute(export_jobs.delete().where(export_jobs.c.id == jid))
+                c.execute(export_jobs.delete().where(export_jobs.c.id == jid))
+
+    def maintain(self):
+        cleanup, interrupted, queued = [], [], []
+        state = None
+        with self.archive.engine.connect() as c:
+            for job in self.iter_jobs(c):
+                status, jid = job['state'], job['id']
+                if status in {'queued', 'running', 'ready'}:
+                    if state is None:
+                        state = self.registry.read(c)
+                    if not self.registry.all_active(job['groups'], state=state):
+                        cleanup.append((jid, 'group_unavailable'))
+                    elif status == 'ready' and job['expires'] <= time.time():
+                        cleanup.append((jid, 'expired'))
+                    elif status == 'running':
+                        interrupted.append(jid)
+                    elif status == 'queued':
+                        queued.append(jid)
+                elif status == 'cleaning' or (status == 'cleaned' and job['cleaned_at'] < time.time()-86400):
+                    cleanup.append((jid, None))
+        for jid, reason in cleanup:
+            self._cleanup(jid, reason)
+        return interrupted, queued
 
     def tick(self):
         """One worker across gunicorn processes; lock releases automatically on crash."""
         with self.archive.objects.lease('exportworker/'+'0'*32, blocking=False) as acquired:
             if not acquired: return
-            self.maintain()
-            with self.archive.engine.connect() as c: ids = list(c.execute(select(export_jobs.c.id)).scalars())
-            for jid in ids:
-                job = self.read(jid)
-                if job['state'] == 'running': self.retire(jid,'interrupted')
-            for jid in ids:
-                if self.read(jid)['state'] == 'queued':
-                    self.build(jid)
-                    return True
+            interrupted, queued = self.maintain()
+            for jid in interrupted:
+                self.retire(jid, 'interrupted')
+            if queued:
+                self.build(queued[0])
+                return True
             return False
 
     def build(self, jid):
@@ -216,7 +258,7 @@ class Exports:
                         if not force and time.monotonic()-last < .5: return
                         last = time.monotonic()
                         current = self.read(jid)
-                        if current['state'] != 'running' or not all(self.registry.active(g) for g in current['groups']): raise Stopped()
+                        if current['state'] != 'running' or not self.registry.all_active(current['groups']): raise Stopped()
                     writer = StreamWriter(self.archive.objects, key, check)
                     with self.archive.engine.connect() as c:
                         manifest = [dict(r) for r in c.execute(select(export_files).where(export_files.c.job_id == jid).order_by(export_files.c.ordinal)).mappings()]
@@ -252,7 +294,7 @@ class Exports:
                     writer.finish()
                     with self.registry.edit() as (c, state):
                         current = self.read(jid,c,lock=True)
-                        if current['state'] != 'running' or not all(state['groups'].get(g,{}).get('enabled') and state['groups'][g]['delete_at'] is None for g in current['groups']): raise Stopped()
+                        if current['state'] != 'running' or not self.registry.all_active(current['groups'], state=state): raise Stopped()
                         stamp=int(time.time())
                         current.update(state='ready',ready_at=stamp,expires=stamp+PERIOD,size=writer.position)
                         for item in manifest: self.archive.gc(c,item['object_key'])

@@ -46,37 +46,45 @@ class DownloadCache:
             os.link(checkpoint.output.name, target)
         return str(target)
 
-    def remove_identities(self, identities):
-        if not self.root.exists(): return
+    def _directories(self):
+        if not self.root.exists():
+            return
         for directory in self.root.iterdir():
-            if directory.is_symlink() or not directory.is_dir() or not re.fullmatch('[a-f0-9]{64}', directory.name): continue
-            try: candidate = json.loads((directory / 'checkpoint.json').read_text())
-            except (OSError, ValueError): continue
-            if candidate.get('identity') not in identities: continue
+            if not directory.is_symlink() and directory.is_dir() and re.fullmatch('[a-f0-9]{64}', directory.name):
+                yield directory
+
+    @staticmethod
+    def _identity(directory):
+        try:
+            metadata = json.loads((directory / 'checkpoint.json').read_text())
+        except (OSError, ValueError):
+            return None
+        identity = metadata.get('identity') if isinstance(metadata, dict) else None
+        # A damaged checkpoint must not feed NULs or lone surrogates to SQL.
+        return identity if isinstance(identity, str) and identity.isprintable() else None
+
+    def checkpoint_identities(self):
+        # A hint for the database query only. Cleanup rechecks under the lease.
+        return {key for directory in self._directories() if (key := self._identity(directory))}
+
+    def remove_identities(self, identities):
+        for directory in self._directories():
+            if self._identity(directory) not in identities: continue
             with self.objects.lease('downloads/' + directory.name[:32], blocking=False) as acquired:
                 if not acquired: raise OSError('checkpoint_in_use')
-                try: value = json.loads((directory / 'checkpoint.json').read_text())
-                except (OSError, ValueError): continue
-                if value.get('identity') in identities: shutil.rmtree(directory)
+                if self._identity(directory) in identities: shutil.rmtree(directory)
 
     def clean(self, ready):
         removed = size = 0
         if not self.root.exists():
             return {}
-        for directory in self.root.iterdir():
-            if directory.is_symlink() or not directory.is_dir() or not re.fullmatch('[a-f0-9]{64}', directory.name):
-                continue
+        for directory in self._directories():
             with self.objects.lease('downloads/' + directory.name[:32], blocking=False) as acquired:
                 if not acquired:
                     continue
-                state = directory / 'checkpoint.json'
-                try:
-                    metadata = json.loads(state.read_text())
-                except (OSError, ValueError):
-                    metadata = {}
                 # Ready originals already have a durable object-store reference.
                 # Other abandoned partials expire, but never during an active lease.
-                if metadata.get('identity') not in ready and time.time() - directory.stat().st_mtime < 7*86400:
+                if self._identity(directory) not in ready and time.time() - directory.stat().st_mtime < 7*86400:
                     continue
                 size += sum(p.stat().st_size for p in directory.iterdir() if p.is_file() and not p.is_symlink())
                 shutil.rmtree(directory)

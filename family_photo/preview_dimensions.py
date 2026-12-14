@@ -42,11 +42,19 @@ def backfill(engine, objects, *, batch_size=128, workers=4):
     cursor = ''
     result = {'examined': 0, 'updated': 0, 'unavailable': 0}
     missing = or_(media.c.width == 0, media.c.height == 0)
-    def inspect(row):
+    def inspect(key):
         try:
-            return row, object_dimensions(objects, row['thumb_key'])
+            return object_dimensions(objects, key)
         except (OSError, ValueError, RuntimeError, BotoCoreError, ClientError):
-            return row, {}
+            return {}
+
+    def inspect_batch(pool, rows):
+        # Forwarded media can share a thumbnail. Keep results for this batch only.
+        keys = dict.fromkeys(row['thumb_key'] for row in rows)
+        sizes = dict(zip(keys, pool.map(inspect, keys)))
+        for row in rows:
+            yield row, sizes[row['thumb_key']]
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while True:
             with engine.connect() as c:
@@ -57,7 +65,7 @@ def backfill(engine, objects, *, batch_size=128, workers=4):
             if not rows:
                 break
             cursor = rows[-1]['id']; changes = []
-            for row, size in pool.map(inspect, rows):
+            for row, size in inspect_batch(pool, rows):
                 result['examined'] += 1
                 if size:
                     changes.append({'target_id': row['id'], 'expected_thumb': row['thumb_key'], 'w': size['width'], 'h': size['height']})
@@ -80,13 +88,19 @@ def backfill(engine, objects, *, batch_size=128, workers=4):
                 ).order_by(site_uploads.c.id).limit(batch_size)).mappings())
             if not rows:break
             cursor = rows[-1]['id']
-            missing_rows = [row for row in rows if not dimensions(json.loads(row['value']).get('width'), json.loads(row['value']).get('height'))]
+            values = {}
+            missing_rows = []
+            for row in rows:
+                value = json.loads(row['value'])
+                if not dimensions(value.get('width'), value.get('height')):
+                    values[row['id']] = value
+                    missing_rows.append(row)
             changes = []
-            for row, size in pool.map(inspect, missing_rows):
+            for row, size in inspect_batch(pool, missing_rows):
                 result['uploads_examined'] += 1
                 if size:
                     changes.append({'target_id':row['id'], 'expected_thumb':row['thumb_key'], 'old_value':row['value'],
-                                    'new_value':json.dumps(json.loads(row['value']) | size)})
+                                    'new_value':json.dumps(values[row['id']] | size)})
                 else:result['unavailable'] += 1
             if changes:
                 with engine.begin() as c:

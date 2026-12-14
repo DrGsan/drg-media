@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import uuid
 import fcntl
 import hashlib
@@ -176,12 +177,12 @@ class Objects:
                     add(item['Key'][len(prefix):], item['Size'])
         else:
             for path in self.root.rglob('*'):
-                if path.is_symlink() or not path.is_file():
-                    continue
                 try:
-                    add(path.relative_to(self.root).as_posix(), path.stat().st_size)
-                except FileNotFoundError:
-                    continue  # An import/garbage collection can finish during the scan.
+                    info = path.stat(follow_symlinks=False)
+                except OSError:
+                    continue  # As with is_file(), skip inaccessible or removed entries.
+                if stat.S_ISREG(info.st_mode):
+                    add(path.relative_to(self.root).as_posix(), info.st_size)
         return result
 
     def size(self, key):
@@ -190,23 +191,38 @@ class Objects:
             return (self.root / key).stat().st_size
         return self.s3.head_object(Bucket=self.config.bucket, Key=remote)["ContentLength"]
 
-    def read(self, key, start=0, end=None, *, preview=False):
+    def read(self, key, start=0, end=None, *, preview=False, max_bytes=None):
+        """Stream bytes, optionally rejecting oversized responses without a prior HEAD."""
         remote = self.key(key)
+        declared = None
         if self.config.storage == "local":
             source = open(self.root / key, "rb")
-            source.seek(start)
         else:
             args = {"Bucket": self.config.bucket, "Key": remote}
             if start or end is not None:
                 args["Range"] = f"bytes={start}-{end if end is not None else ''}"
             client = self.preview_s3 if preview else self.s3
-            source = client.get_object(**args)["Body"]
+            response = client.get_object(**args)
+            source = response["Body"]
+            declared = response.get("ContentLength")
         remaining = None if end is None else end - start + 1
         try:
+            if self.config.storage == "local":
+                if start:
+                    source.seek(start)
+                if max_bytes is not None and end is None:
+                    declared = os.fstat(source.fileno()).st_size - start
+            if max_bytes is not None and declared is not None and declared > max_bytes:
+                raise OverflowError("Object too large")
             while remaining is None or remaining > 0:
-                block = source.read(min(1024 * 1024, remaining) if remaining is not None else 1024 * 1024)
+                amount = min(1024 * 1024, remaining) if remaining is not None else 1024 * 1024
+                block = source.read(amount if max_bytes is None else min(amount, max_bytes + 1))
                 if not block:
                     break
+                if max_bytes is not None:
+                    max_bytes -= len(block)
+                    if max_bytes < 0:
+                        raise OverflowError("Object too large")
                 yield block
                 if remaining is not None:
                     remaining -= len(block)
