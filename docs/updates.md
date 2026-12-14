@@ -1,8 +1,16 @@
 # Updates and compatibility
 
-## 1.14.10-rc.1
+## 1.14.10
 
 Rebuild the API image and update both the API and worker with the existing Compose settings and volumes. The archive schema, API v1 and download checkpoints are unchanged. No migration or configuration changes are required when upgrading from 1.14.9.
+
+Use the same Compose files and project name as your running installation for every command.
+
+```sh
+docker compose build api
+docker compose up -d --no-deps --wait api
+docker compose up -d --no-deps worker
+```
 
 ## 1.14.9
 

@@ -2,7 +2,7 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
-## [1.14.10-rc.1] — 2026-12-14 — Lighter archive and chat updates
+## [1.14.10] — 2026-12-14 — Lighter archive and chat updates
 
 - Load chat updates and export lists in batches. Continue checking group access during each download.
 - Skip unnecessary archive scans when no partial downloads exist and avoid reading old reactions for messages without reactions.
