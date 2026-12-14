@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.10-rc.1
+
+Rebuild the API image and update both the API and worker with the existing Compose settings and volumes. The archive schema, API v1 and download checkpoints are unchanged. No migration or configuration changes are required when upgrading from 1.14.9.
+
 ## 1.14.9
 
 The worker uses the configured group bot to look up public author profiles, including for older messages. It stores the lookup schedule in one new database table. Earlier messages pick up the updated label when reopened.

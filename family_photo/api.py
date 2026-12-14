@@ -152,7 +152,7 @@ def create_app(config=None, archive=None):
         try: job = exports.read(jid)
         except KeyError: abort(404)
         if job['actor_id'] != export_actor(): abort(404)
-        if ready and (job['state'] != 'ready' or job['expires'] <= time.time() or not all(registry.active(g) for g in job['groups'])): abort(410)
+        if ready and (job['state'] != 'ready' or job['expires'] <= time.time() or not registry.all_active(job['groups'])): abort(410)
         return job
 
     @app.get('/v1/exports')
@@ -177,12 +177,10 @@ def create_app(config=None, archive=None):
 
     @app.get('/v1/admin/exports')
     def all_exports():
-        from .db import export_jobs
         with archive.engine.connect() as c:
             titles=dict(c.execute(select(groups.c.id,groups.c.title)).all())
             items=[]
-            for jid in c.execute(select(export_jobs.c.id)).scalars():
-                job=exports.read(jid,c)
+            for job in exports.iter_jobs(c):
                 if job['state'] in {'queued','running','ready'}:
                     items.append(exports.public(job)|{'actor_id':job['actor_id'],'group_titles':[titles.get(gid,'Семейная группа') for gid in job['groups']]})
             return {'items':items}
@@ -210,7 +208,7 @@ def create_app(config=None, archive=None):
         def stream():
             for block in archive.objects.read(job['object_key'],start,end):
                 current=exports.read(jid)
-                if current['state']!='ready' or current['expires']<=time.time() or not all(registry.active(g) for g in job['groups']): return
+                if current['state']!='ready' or current['expires']<=time.time() or not registry.all_active(current['groups']): return
                 yield block
         return Response(stream(),status=code,headers=headers,mimetype='application/zip')
 
@@ -282,8 +280,10 @@ def create_app(config=None, archive=None):
             usage = archive.objects.usage()
             if archive.engine.dialect.name == 'postgresql':
                 with archive.engine.connect() as c:
-                    database_bytes = sum(c.execute(text('SELECT COALESCE(pg_total_relation_size(to_regclass(:name)),0)'),
-                                                  {'name': table}).scalar_one() for table in metadata.tables)
+                    database_bytes = int(c.execute(text(
+                        'SELECT COALESCE(SUM(pg_total_relation_size(to_regclass(name))), 0) '
+                        'FROM unnest(CAST(:tables AS text[])) AS relations(name)'
+                    ), {'tables': list(metadata.tables)}).scalar_one())
             else:
                 database_bytes = 0
                 location = archive.engine.url.database
@@ -369,12 +369,15 @@ def create_app(config=None, archive=None):
 
     @app.get('/v1/groups/<gid>/updates')
     def updates(gid):
+        from .history_page import HistoryPage
+
         require_group(gid)
         after, limit = number('after'), max(1, number('limit', 100, 100))
         with archive.engine.connect() as c:
             rows = c.execute(select(messages).where(messages.c.group_id == gid,
-                messages.c.deleted == False, messages.c.id > after).order_by(messages.c.id).limit(limit)).mappings()
-            return {'items': [archive.serialize(c, row) for row in rows]}
+                messages.c.deleted == False, messages.c.id > after).order_by(messages.c.id).limit(limit)).mappings().all()
+            page = HistoryPage(archive, c, rows)
+            return {'items': [archive.serialize(c, row, page=page) for row in rows]}
 
     @app.get('/v1/groups/<gid>/avatar')
     def avatar(gid):

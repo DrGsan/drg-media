@@ -1,6 +1,4 @@
 """Correct media metadata without replacing shared originals or frozen history."""
-import json
-
 from sqlalchemy import select, or_
 from .db import media, export_files, export_jobs
 
@@ -57,13 +55,17 @@ def classify(archive, confirmations):
             # for affected groups instead of serving an archive with wrong types.
             from .exports import Exports
             keys = {row['object_key'] for row in changed if row['object_key']}
+            pinned_jobs = None
             for row in c.execute(select(export_jobs).with_for_update()).mappings():
-                job = json.loads(row['value']) | dict(id=row['id'], actor_id=row['actor_id'], object_key=row['object_key'])
+                job = Exports.decode(row)
                 if job['state'] not in {'queued', 'running', 'ready'}: continue
+                # Read pins only after locking the jobs. Retiring one job releases
+                # only its own pins, so the remaining IDs stay valid in this transaction.
+                if pinned_jobs is None:
+                    pinned_jobs = set(c.execute(select(export_files.c.job_id).distinct().where(
+                        export_files.c.object_key.in_(keys))).scalars()) if keys else set()
                 affected = any(item['group_id'] in job['groups'] and
                     (item['kind'] == 'photo' or job['videos']) for item in changed)
-                pinned = bool(keys and c.execute(select(export_files.c.job_id).where(
-                    export_files.c.job_id == row['id'], export_files.c.object_key.in_(keys)).limit(1)).first())
-                if pinned or affected and job['state'] == 'ready':
+                if job['id'] in pinned_jobs or affected and job['state'] == 'ready':
                     Exports.retire_in(archive, c, job, 'media_type_corrected')
     return changed

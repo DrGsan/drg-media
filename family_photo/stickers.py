@@ -6,8 +6,10 @@ import math
 
 
 def read_animation(objects,key):
-    if objects.size(key)>1024*1024:raise ValueError('Sticker too large')
-    raw=b''.join(objects.read(key))
+    try:
+        raw = b''.join(objects.read(key, max_bytes=1024 * 1024))
+    except OverflowError:
+        raise ValueError('Sticker too large') from None
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:raw=stream.read(2*1024*1024+1)
     if len(raw)>2*1024*1024:raise ValueError('Expanded sticker too large')
     try:data=json.loads(raw)

@@ -17,7 +17,8 @@ def individual(archive,gid,ids):
 
 
 @pytest.mark.parametrize('rich', [False,True])
-def test_history_metadata_queries_are_bounded_for_a_hundred_messages(archive,client,rich):
+@pytest.mark.parametrize('endpoint', ['messages', 'updates'])
+def test_history_metadata_queries_are_bounded_for_a_hundred_messages(archive,client,rich,endpoint):
     for number in range(1,102):
         content=photo(number,sender_id=str(number%20))
         if rich:content['reactions']=[{'emoji':'👍','count':4,'people':[{'id':str(i)} for i in range(4)]}]
@@ -27,12 +28,30 @@ def test_history_metadata_queries_are_bounded_for_a_hundred_messages(archive,cli
     calls=[]
     def counted(c,cur,sql,params,context,many):calls.append(sql)
     event.listen(archive.engine,'before_cursor_execute',counted)
-    try:response=client.get('/v1/groups/-1001/messages?limit=100')
+    url = f'/v1/groups/-1001/{endpoint}?limit=100'
+    if endpoint == 'updates':
+        url += '&after=1'
+    try:response=client.get(url)
     finally:event.remove(archive.engine,'before_cursor_execute',counted)
     assert response.status_code==200
-    assert len(response.json['items'])==100 and response.json['more']
+    if endpoint == 'messages':
+        assert response.json['more']
+    else:
+        assert set(response.json) == {'items'}
+    ids = list(range(2, 102))
+    assert [row['id'] for row in response.json['items']] == ids
     assert len(calls)<=20
-    assert response.json['items']==individual(archive,'-1001',[row['id'] for row in response.json['items']])
+    assert response.json['items']==individual(archive,'-1001',ids)
+
+
+def test_updates_respect_cursor_group_deletions_and_limit_even_inside_an_album(archive,client):
+    for mid in (1, 2, 4, 5, 6):
+        archive.ingest('-1001', photo(mid, album_id='album'))
+    archive.ingest('-1002', message(3))
+    archive.delete_messages('-1001', [4])
+    url = '/v1/groups/-1001/updates?limit=2&after='
+    for after, ids in ((1, [2, 5]), (5, [6]), (6, [])):
+        assert client.get(url + str(after)).json == {'items': individual(archive, '-1001', ids)}
 
 
 def test_group_scoped_people_emoji_reactions_and_refresh_match_individual_messages(archive,client):
@@ -74,17 +93,19 @@ def test_object_failures_remain_private_and_do_not_serve_a_previous_page(archive
     assert response.status_code==503 and response.json=={'detail':'Archive storage is unavailable'}
 
 
-def test_confirmed_site_upload_and_edits_match_individual_rendering(messaging,archive,client):
+@pytest.mark.parametrize('endpoint', ['messages', 'updates'])
+def test_confirmed_site_upload_and_edits_match_individual_rendering(messaging,archive,client,endpoint):
     value,bot=messaging
     attachment=upload(value)
     job=send(value,text='Caption',files=[attachment['id']])
     asyncio.run(value.tick(bot));job=value.get(job['id']);echo(archive,job)
     ids=job['message_ids']
-    actual=client.get('/v1/groups/-1001/messages').json['items']
+    url = f'/v1/groups/-1001/{endpoint}'
+    actual=client.get(url).json['items']
     assert actual==individual(archive,'-1001',ids)
     assert actual[0]['media'][0]['id']==attachment['id']
     value.edit('-1001',job['actor_id'],ids[0],'Changed',job['revision'],'edit-batch')
     asyncio.run(value.tick(bot))
-    actual=client.get('/v1/groups/-1001/messages').json['items']
+    actual=client.get(url).json['items']
     assert actual==individual(archive,'-1001',ids)
     assert actual[0]['text']=='Changed' and actual[0]['site_revision']==1
