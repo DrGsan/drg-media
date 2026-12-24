@@ -140,22 +140,28 @@ def test_gc_preserves_references_and_active_uploads_and_retries_failed_deletes(c
     with archive.upload('media') as live:
         archive.objects.put_file(live,path)
         with archive.transaction() as c:c.execute(garbage.update().where(garbage.c.key==live).values(created=0))
-        assert archive.collect_garbage()['objects_removed']==0  # writer lease, even if old
+        assert archive.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
+        with archive.engine.connect() as c:assert c.execute(select(garbage).where(garbage.c.key==live)).first()
         assert b''.join(archive.objects.read(live))==b'valid'
-        archive.attach_download(item(archive),live,None,5)
+        assert archive.attach_download(item(archive),live,None,5)
     # A stale bookkeeping entry can never remove a published original.
     with archive.transaction() as c:c.execute(garbage.insert().values(key=live,created=0))
     assert archive.collect_garbage()['references_preserved']==1
     assert b''.join(archive.objects.read(live))==b'valid'
-    orphan=archive.reserve('media');archive.objects.put_file(orphan,path)
+    with archive.upload('media') as orphan:
+        archive.objects.put_file(orphan,path)
     with archive.transaction() as c:c.execute(garbage.update().where(garbage.c.key==orphan).values(created=1))
     delete=archive.objects.delete
     monkeypatch.setattr(archive.objects,'delete',lambda key:(_ for _ in ()).throw(OSError('storage unavailable')))
     assert archive.collect_garbage()['errors']==1
     with archive.engine.connect() as c:assert c.execute(select(garbage).where(garbage.c.key==orphan)).first()
+    assert b''.join(archive.objects.read(orphan))==b'valid'
     monkeypatch.setattr(archive.objects,'delete',delete)
     assert archive.collect_garbage()['objects_removed']==1
-    with pytest.raises(Exception):b''.join(archive.objects.read(orphan))
+    missing=FileNotFoundError if config.storage=='local' else archive.objects.s3.exceptions.NoSuchKey
+    with pytest.raises(missing):b''.join(archive.objects.read(orphan))
+    assert archive.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
+    assert b''.join(archive.objects.read(live))==b'valid'
 
 
 def test_cleanup_recovers_crashed_workspaces_but_preserves_active_and_unrelated_files(config,archive):
@@ -197,13 +203,16 @@ def test_cleanup_runs_while_telegram_download_is_blocked(config,archive,monkeypa
 def test_multipart_orphan_cleanup_is_scoped_and_lease_protected(config,archive):
     if config.storage!='s3':pytest.skip('S3 multipart lifecycle')
     store=archive.objects
-    orphan=archive.reserve('media')
     foreign='outside-prefix/media/'+'f'*32
-    for key in (store.key(orphan),foreign):
-        upload=store.s3.create_multipart_upload(Bucket=config.bucket,Key=key)['UploadId']
-        store.s3.upload_part(Bucket=config.bucket,Key=key,UploadId=upload,PartNumber=1,Body=b'partial')
-    with archive.transaction() as c:c.execute(garbage.update().where(garbage.c.key==orphan).values(created=1))
+    with archive.upload('media') as orphan:
+        for key in (store.key(orphan),foreign):
+            upload=store.s3.create_multipart_upload(Bucket=config.bucket,Key=key)['UploadId']
+            store.s3.upload_part(Bucket=config.bucket,Key=key,UploadId=upload,PartNumber=1,Body=b'partial')
+        with archive.transaction() as c:c.execute(garbage.update().where(garbage.c.key==orphan).values(created=1))
+        assert archive.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
+        assert orphan in store.unfinished_uploads()
     assert archive.collect_garbage()['objects_removed']==1
+    assert archive.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
     uploads=store.s3.list_multipart_uploads(Bucket=config.bucket).get('Uploads',[])
     assert [u['Key'] for u in uploads]==[foreign]
 

@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.11
+
+Rebuild the image and update the API and worker together. Keep the current volumes, session and download checkpoints. The archive layout, database schema and API v1 are unchanged from 1.14.10.
+
 ## 1.14.10
 
 Rebuild the API image and update both the API and worker with the existing Compose settings and volumes. The archive schema, API v1 and download checkpoints are unchanged. No migration or configuration changes are required when upgrading from 1.14.9.

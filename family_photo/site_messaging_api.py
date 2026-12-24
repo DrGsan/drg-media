@@ -5,7 +5,7 @@ from urllib.parse import quote
 from flask import request,Response,abort
 from sqlalchemy import select
 from .db import site_uploads
-from .site_messaging import MAX_FILE,MessagingError
+from .site_messaging import MAX_FILE
 
 
 def register_site_routes(app,archive,messaging,require_group):

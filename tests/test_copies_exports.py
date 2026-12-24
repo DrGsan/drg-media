@@ -165,14 +165,21 @@ def test_zip64_streaming_and_orphan_multipart_are_cleaned(config,archive,monkeyp
     assert prepared['state']=='ready'
     with zipfile.ZipFile(io.BytesIO(b''.join(archive.objects.read(prepared['object_key'])))) as z:assert z.testzip() is None
     # Simulate SIGKILL after multipart creation: no finally block gets to run.
-    orphan=archive.reserve('exports')
-    writer=StreamWriter(archive.objects,orphan,lambda:None)
-    writer.write(b'partial')
-    writer.close()
+    with archive.upload('exports') as orphan:
+        writer=StreamWriter(archive.objects,orphan,lambda:None)
+        writer.write(b'partial')
+        writer.close()
+    if config.storage=='s3':
+        assert orphan in archive.objects.unfinished_uploads()
+    else:
+        assert b''.join(archive.objects.read(orphan))==b'partial'
     with archive.transaction() as c:c.execute(garbage.update().where(garbage.c.key==orphan).values(created=0))
-    archive.collect_garbage()
+    assert archive.collect_garbage()['objects_removed']==1
+    assert archive.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
     assert not archive.objects.unfinished_uploads()
-    with pytest.raises(Exception):b''.join(archive.objects.read(orphan))
+    missing=FileNotFoundError if config.storage=='local' else archive.objects.s3.exceptions.NoSuchKey
+    with pytest.raises(missing):b''.join(archive.objects.read(orphan))
+    with zipfile.ZipFile(io.BytesIO(b''.join(archive.objects.read(prepared['object_key'])))) as z:assert z.testzip() is None
 
 
 def test_repair_checks_tombstones_against_telegram_and_keeps_absent_deleted(config,archive,monkeypatch):

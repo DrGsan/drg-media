@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from sqlalchemy import select, func
+from family_photo.archive import Archive
 from family_photo.db import messages, media, groups, outbox, garbage, metadata
 from family_photo.telegram import Synchronizer, send_outbox, normalize, ephemeral
 from family_photo.objects import Objects
@@ -229,17 +230,30 @@ def test_real_boto3_s3_roundtrip_and_deleted_objects(config,tmp_path):
         assert 'Contents' not in s3.list_objects_v2(Bucket='family-photo-private-test',Prefix='family-photo/media/')
 
 
-def test_crash_during_upload_is_collected_but_published_content_survives(archive,monkeypatch):
-    import time
-    stamp=int(time.time())
-    key=archive.reserve('messages');archive.objects.put_json(key,{'text':'Interrupted upload'})
+def test_crash_during_upload_is_collected_but_published_content_survives(config,archive,monkeypatch):
+    with archive.upload('messages') as key:
+        archive.objects.put_json(key,{'text':'Interrupted upload'})
+    # Include an intent persisted by the older writer before the worker restarted.
+    old_key='messages/'+'a'*32
+    with archive.transaction() as c:
+        stamp=c.execute(select(garbage.c.created).where(garbage.c.key==key)).scalar_one()
+        c.execute(garbage.insert().values(key=old_key,created=stamp))
+    archive.objects.put_json(old_key,{'text':'Old upload'})
     archive.ingest('-1001',message(1))
-    archive.collect_garbage()
-    assert archive.objects.read_json(key)['text']=='Interrupted upload'
-    monkeypatch.setattr('family_photo.archive.time.time',lambda:stamp+301)
-    archive.collect_garbage()
-    with pytest.raises(Exception):archive.objects.read_json(key)
-    assert archive.history('-1001')['items'][0]['text']=='Семейное фото'
+    archive.engine.dispose()
+    restarted=Archive(archive.engine,Objects(config))
+    clock=SimpleNamespace(time=lambda:stamp+299)
+    monkeypatch.setattr('family_photo.archive.time',clock)
+    assert restarted.collect_garbage()['objects_removed']==0
+    assert restarted.objects.read_json(key)['text']=='Interrupted upload'
+    assert restarted.objects.read_json(old_key)['text']=='Old upload'
+    clock.time=lambda:stamp+301
+    assert restarted.collect_garbage()==dict(objects_removed=2,references_preserved=0,errors=0)
+    missing=FileNotFoundError if config.storage=='local' else restarted.objects.s3.exceptions.NoSuchKey
+    for orphan in (key,old_key):
+        with pytest.raises(missing):restarted.objects.read_json(orphan)
+    assert restarted.collect_garbage()==dict(objects_removed=0,references_preserved=0,errors=0)
+    assert restarted.history('-1001')['items'][0]['text']=='Семейное фото'
 
 
 def test_concurrent_outbox_retries_produce_one_delivery(archive):

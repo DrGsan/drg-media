@@ -1,7 +1,6 @@
 """Durable portal-owned bot sends. Attribution is a confirmed ID binding."""
 import hashlib
 import json
-import mimetypes
 import re
 import time
 import uuid
