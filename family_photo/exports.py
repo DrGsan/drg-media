@@ -6,8 +6,7 @@ import uuid
 import zipfile
 import struct
 from datetime import datetime,timezone
-from pathlib import Path
-from sqlalchemy import select, func
+from sqlalchemy import select
 from .db import export_jobs, export_files, media, groups, garbage
 from .group_management import GroupInactive, PERIOD
 

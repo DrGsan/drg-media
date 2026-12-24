@@ -3,12 +3,9 @@ import asyncio
 import hashlib
 import json
 import logging
-import mimetypes
-import os
 import subprocess
 import tempfile
 import time
-import uuid
 from contextlib import suppress, ExitStack
 from contextvars import ContextVar
 from collections import OrderedDict
@@ -18,9 +15,9 @@ from types import SimpleNamespace
 
 import httpx
 from sqlalchemy import select, and_
-from telethon import TelegramClient, events, utils, errors, functions, types
+from telethon import events, utils, errors, functions, types
 from .public_authors import public_name
-from .db import groups, messages, media, outbox, people, emoji_assets
+from .db import groups, messages, media, outbox
 
 log = logging.getLogger("family_photo.worker")
 media_transfer = ContextVar("media_transfer", default=False)

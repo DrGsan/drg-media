@@ -44,15 +44,9 @@ class Archive(Details):
         else:
             c.execute(garbage.insert().values(key=key, created=0))
 
-    def reserve(self, kind):
-        """Durable upload intent: a crash cannot strand an untracked object."""
-        key = kind + '/' + uuid.uuid4().hex
-        with self.transaction() as c:
-            c.execute(garbage.insert().values(key=key, created=int(time.time())))
-        return key
-
     @contextmanager
     def upload(self, kind):
+        """Record the upload before writing and hold its lease until publication."""
         key = kind + '/' + uuid.uuid4().hex
         with self.objects.lease(key):
             with self.transaction() as c:
