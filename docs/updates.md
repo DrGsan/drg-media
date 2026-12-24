@@ -1,6 +1,6 @@
 # Updates and compatibility
 
-## 1.14.12-rc.1
+## 1.14.12
 
 Rebuild the image, then update the API and worker together with your existing Compose project, settings and volumes. No database or archive migration is required.
 

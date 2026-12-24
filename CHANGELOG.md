@@ -2,7 +2,7 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
-## [1.14.12-rc.1] — 2026-12-24 — Runtime and database driver updates
+## [1.14.12] — 2026-12-24 — Runtime and database driver updates
 
 - Update the Debian 13 base image and the PostgreSQL driver. The archive data format, SQLite support and API v1 are unchanged.
 
