@@ -1,6 +1,6 @@
 # Updates and compatibility
 
-## 1.14.11-rc.1
+## 1.14.11
 
 Rebuild the image and update the API and worker together. Keep the current volumes, session and download checkpoints. The archive layout, database schema and API v1 are unchanged from 1.14.10.
 

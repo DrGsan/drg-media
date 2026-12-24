@@ -2,7 +2,7 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
-## [1.14.11-rc.1] — 2026-12-24 — Archive maintenance preview
+## [1.14.11] — 2026-12-24 — Archive upload maintenance
 
 - Use a single upload lifecycle for archive objects. Test cleanup of interrupted uploads, protection of active uploads and repeated cleanup using the same path as the worker.
 
