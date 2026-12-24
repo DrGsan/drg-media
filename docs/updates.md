@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.12
+
+Rebuild the image, then update the API and worker together with your existing Compose project, settings and volumes. No database or archive migration is required.
+
 ## 1.14.11
 
 Rebuild the image and update the API and worker together. Keep the current volumes, session and download checkpoints. The archive layout, database schema and API v1 are unchanged from 1.14.10.

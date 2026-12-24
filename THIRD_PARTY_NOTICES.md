@@ -31,8 +31,8 @@ Telegram content and sessions are user-supplied. Optional Redis/S3 servers are e
 | jmespath | 1.1.0 | License :: OSI Approved :: MIT License |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |
 | pillow | 13.0.0 | MIT-CMU |
-| psycopg-binary | 3.3.6 | LGPL-3.0-only |
-| psycopg | 3.3.6 | LGPL-3.0-only |
+| psycopg-binary | 3.3.11 | LGPL-3.0-only |
+| psycopg | 3.3.11 | LGPL-3.0-only |
 | pyaes | 1.6.1 | License :: OSI Approved :: MIT License |
 | pyasn1 | 0.6.5 | See original license text |
 | python-dateutil | 2.9.0.post0 | License :: OSI Approved :: BSD License; License :: OSI Approved :: Apache Software License |

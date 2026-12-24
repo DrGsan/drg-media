@@ -253,22 +253,22 @@
     },
     {
       "name": "psycopg-binary",
-      "version": "3.3.6",
+      "version": "3.3.11",
       "license": "LGPL-3.0-only",
       "notices": [
         {
-          "path": "licenses/python/psycopg-binary-3.3.6/licenses/LICENSE.txt",
+          "path": "licenses/python/psycopg-binary-3.3.11/licenses/LICENSE.txt",
           "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
         }
       ]
     },
     {
       "name": "psycopg",
-      "version": "3.3.6",
+      "version": "3.3.11",
       "license": "LGPL-3.0-only",
       "notices": [
         {
-          "path": "licenses/python/psycopg-3.3.6/licenses/LICENSE.txt",
+          "path": "licenses/python/psycopg-3.3.11/licenses/LICENSE.txt",
           "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
         }
       ]
