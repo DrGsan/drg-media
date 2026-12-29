@@ -13,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 from .config import Config
 from .db import database, groups, messages, media, runtime, outbox, metadata, people, emoji_assets,site_parts,site_sends
 from .objects import Objects
+from .http_ranges import ranged_response
 from .public_authors import message_author
 from .archive import Archive, RoomPreviewsUnavailable
 from . import __version__
@@ -194,23 +195,13 @@ def create_app(config=None, archive=None):
     @app.get('/v1/exports/<jid>/download')
     def download_export(jid):
         job=export_job(jid,True)
-        size=job['size']; start=0; end=size-1; code=200
-        if header:=request.headers.get('Range'):
-            match=re.fullmatch(r'bytes=(\d*)-(\d*)',header)
-            if not match or not any(match.groups()): return Response(status=416,headers={'Content-Range':f'bytes */{size}'})
-            first,last=match.groups()
-            start=int(first) if first else max(0,size-int(last))
-            end=min(int(last),size-1) if first and last else size-1
-            if start>end or start>=size: return Response(status=416,headers={'Content-Range':f'bytes */{size}'})
-            code=206
-        headers={'Accept-Ranges':'bytes','Content-Length':str(end-start+1),'Content-Disposition':f'attachment; filename="drg-media-{jid}.zip"','ETag':'"'+jid+'"'}
-        if code==206: headers['Content-Range']=f'bytes {start}-{end}/{size}'
-        def stream():
+        def stream(start, end):
             for block in archive.objects.read(job['object_key'],start,end):
                 current=exports.read(jid)
                 if current['state']!='ready' or current['expires']<=time.time() or not registry.all_active(current['groups']): return
                 yield block
-        return Response(stream(),status=code,headers=headers,mimetype='application/zip')
+        return ranged_response(job['size'], stream, mimetype='application/zip', headers={
+            'Content-Disposition': f'attachment; filename="drg-media-{jid}.zip"', 'ETag': f'"{jid}"'})
 
     if background:
         def send_site_messages():
@@ -521,31 +512,15 @@ def create_app(config=None, archive=None):
         if not key:
             return jsonify(detail="Thumbnail unavailable"), 404
         size = archive.objects.size(key)
-        start, end, status = 0, size - 1, 200
-        if header := request.headers.get("Range"):
-            match = re.fullmatch(r"bytes=(\d*)-(\d*)", header)
-            if not match or not any(match.groups()):
-                return Response(status=416, headers={"Content-Range": f"bytes */{size}"})
-            first, last = match.groups()
-            if first:
-                start = int(first)
-                end = min(int(last), size - 1) if last else size - 1
-            else:
-                start = max(0, size - int(last))
-            if start > end or start >= size:
-                return Response(status=416, headers={"Content-Range": f"bytes */{size}"})
-            status = 206
-        headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1),
-                   "Content-Security-Policy": "sandbox; default-src 'none'"}
-        if status == 206:
-            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        headers = {"Content-Security-Policy": "sandbox; default-src 'none'"}
         # Always attachment for non-browser media; names never become paths or headers.
         if request.args.get("download") == "1":
             from urllib.parse import quote
             headers["Content-Disposition"] = "attachment; filename*=UTF-8''" + quote(
                 fid + '-audio.m4a' if audio else fid + '-preview.jpg' if thumbnail else row["name"], safe='')
-        return Response(archive.objects.read(key, start, end), status=status, headers=headers,
-                        mimetype="audio/mp4" if audio else ("image/webp" if row['kind']=='sticker' else "image/jpeg") if thumbnail else row["mime"])
+        mime = "audio/mp4" if audio else ("image/webp" if row['kind']=='sticker' else "image/jpeg") if thumbnail else row["mime"]
+        return ranged_response(size, lambda start, end: archive.objects.read(key, start, end),
+                               mimetype=mime, headers=headers)
 
     @app.post("/v1/groups/<gid>/messages")
     def send(gid):

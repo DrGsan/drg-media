@@ -2,9 +2,10 @@
 import json
 import re
 from urllib.parse import quote
-from flask import request,Response,abort
+from flask import request,abort
 from sqlalchemy import select
 from .db import site_uploads
+from .http_ranges import ranged_response
 from .site_messaging import MAX_FILE
 
 
@@ -40,18 +41,12 @@ def register_site_routes(app,archive,messaging,require_group):
         if not row or not row['send_id'] and row['actor_id']!=uid:abort(404)
         thumbnail=request.args.get('thumbnail')=='1';key=row['thumb_key'] if thumbnail else row['object_key']
         if not key:abort(404)
-        value=json.loads(row['value']);size=archive.objects.size(key);start,end,code=0,size-1,200
-        if header:=request.headers.get('Range'):
-            match=re.fullmatch(r'bytes=(\d*)-(\d*)',header)
-            if not match or not any(match.groups()):return Response(status=416,headers={'Content-Range':f'bytes */{size}'})
-            first,last=match.groups();start=int(first) if first else max(0,size-int(last));end=min(int(last),end) if first and last else end
-            if start>end or start>=size:return Response(status=416,headers={'Content-Range':f'bytes */{size}'})
-            code=206
+        value=json.loads(row['value']);size=archive.objects.size(key)
         mime='image/jpeg' if thumbnail else value['mime']
-        headers={'Content-Length':str(end-start+1),'Accept-Ranges':'bytes','Content-Security-Policy':"sandbox; default-src 'none'"}
-        if code==206:headers['Content-Range']=f'bytes {start}-{end}/{size}'
+        headers={'Content-Security-Policy':"sandbox; default-src 'none'"}
         if request.args.get('download')=='1' or value['kind']=='file':headers['Content-Disposition']="attachment; filename*=UTF-8''"+quote(value['name'],safe='')
-        return Response(archive.objects.read(key,start,end),status=code,headers=headers,mimetype=mime)
+        return ranged_response(size, lambda start, end: archive.objects.read(key, start, end),
+                               mimetype=mime, headers=headers)
 
     @app.get('/v1/groups/<gid>/site-sends')
     def site_pending(gid):require_group(gid);return {'items':messaging.list(gid,actor())}
