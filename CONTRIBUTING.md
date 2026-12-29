@@ -1,9 +1,9 @@
 # Contributing
 
-Use Python 3.14 and the pinned runtime requirements. Develop against disposable data and mocked Telegram transports; never run tests with a live session, production database or working bucket.
+Use the Python 3.14 release in `.python-version` and the pinned runtime requirements. Develop against disposable data and mocked Telegram transports. Keep live sessions, production databases and working buckets out of tests.
 
 ```sh
-python3 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock.txt
 .venv/bin/python -m pip install -e '.[test]' -c requirements.lock.txt
 .venv/bin/python -m pytest -q

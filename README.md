@@ -78,10 +78,10 @@ The reader account and bot have different roles. Do not publish the internal API
 
 ## Development and checks
 
-Use Python 3.14 and this project's pinned runtime dependencies. The [contributor guide](CONTRIBUTING.md) describes the PostgreSQL and S3 test modes and the browser integration fixtures.
+Use Python 3.14 and this project's pinned runtime dependencies. Select the patch release in `.python-version` to match the API, worker and CI. If the interpreter has changed, create a fresh virtual environment and keep the previous one until the checks pass. The [contributor guide](CONTRIBUTING.md) describes the PostgreSQL and S3 test modes and the browser integration fixtures.
 
 ```sh
-python3 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/python -m pip install -r requirements.lock.txt
 .venv/bin/python -m pip install -e '.[test]' -c requirements.lock.txt
 .venv/bin/python -m pytest -q
