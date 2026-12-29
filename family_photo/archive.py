@@ -355,6 +355,7 @@ class Archive(Details):
                 query = query.where(messages.c.id < before)
             rows = list(c.execute(query.order_by(messages.c.id.desc()).limit(limit + 1)).mappings())
             selected = rows[:limit]
+            more = len(rows) > len(selected)
             # Never split an album at a history page boundary. IDs remain source IDs.
             if selected and selected[-1]['album_id']:
                 tail = selected[-1]
@@ -363,9 +364,10 @@ class Archive(Details):
                     messages.c.album_id == tail['album_id'], messages.c.sender_id == tail['sender_id']))
                     .order_by(messages.c.id.desc()).limit(9)).mappings()
                 selected.extend(extra)
-            more = bool(selected and c.execute(select(messages.c.id).where(and_(
-                messages.c.group_id == gid, messages.c.deleted == False,
-                messages.c.id < selected[-1]['id'])).limit(1)).first())
+                # The lookahead no longer represents the next page if an album extended this one.
+                if len(selected) > limit:
+                    more = bool(c.execute(query.with_only_columns(messages.c.id)
+                        .where(messages.c.id < selected[-1]['id']).limit(1)).first())
             from .history_page import HistoryPage
             page = HistoryPage(self, c, selected)
             return {"items": [self.serialize(c, row, page=page) for row in reversed(selected)], "more": more}

@@ -247,3 +247,25 @@ def test_offline_exports_have_dates_but_no_invented_telegram_link(config,archive
     with archive.transaction() as c:c.execute(media.update().values(state='paused'))
     source=snapshot(archive,'-1001')['stopped_files'][0]
     assert source['created']==1775564224 and source['telegram_url'] is None
+
+
+def test_begin_skips_finished_and_paused_files_and_preserves_partial_batch(config, archive):
+    for mid in range(1, 6):
+        archive.ingest('-1001', photo(mid))
+    archive.ingest('-1002', photo(6))
+    with archive.engine.begin() as c:
+        for mid, state in ((1, 'ready'), (2, 'paused'), (3, 'failed')):
+            c.execute(media.update().where(media.c.message_id == mid).values(state=state))
+    progress = Progress(config, archive)
+    progress.begin(item(archive, 4))
+    group = progress.data['groups']['-1001']
+    assert set(group['batch']['members'].values()) == {'3', '4', '5'}
+    with archive.engine.begin() as c:
+        c.execute(media.update().where(media.c.message_id == 4).values(state='ready'))
+    progress.begin(item(archive, 5))
+    assert set(group['batch']['members'].values()) == {'3', '4', '5'}
+    with archive.engine.begin() as c:
+        c.execute(media.update().where(media.c.message_id.in_([3,5])).values(state='ready'))
+    archive.ingest('-1001', photo(7))
+    progress.begin(item(archive, 7))
+    assert set(group['batch']['members'].values()) == {'7'}

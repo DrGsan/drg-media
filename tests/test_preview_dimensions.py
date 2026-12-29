@@ -82,3 +82,27 @@ def test_presentation_dimensions_do_not_rewrite_unchanged_source_history(archive
     source['media'].update(width=360,height=640);archive.ingest('-1001',source)
     with archive.engine.connect() as c:after=dict(c.execute(select(messages)).mappings().one())
     assert before==after,'adding dimensions must not change fingerprints, versions or content keys'
+
+
+def test_worker_preserves_preview_pixels_and_original_for_all_exif_orientations(tmp_path):
+    from PIL import ImageOps
+    from family_photo.telegram import make_thumbnail
+
+    original = tmp_path / 'original'
+    thumbnail = tmp_path / 'preview'
+    frame = Image.new('RGB', (994, 682), 'blue')
+    frame.paste('yellow', (15, 5, 320, 410))
+    for orientation in (None, *range(1, 9)):
+        exif = Image.Exif()
+        if orientation is not None:
+            exif[274] = orientation
+        frame.save(original, 'JPEG', exif=exif)
+        source = original.read_bytes()
+        expected = io.BytesIO()
+        with Image.open(original) as image:
+            reference = ImageOps.exif_transpose(image)
+            reference.thumbnail((640, 640))
+            reference.convert('RGB').save(expected, 'JPEG', quality=82)
+        make_thumbnail(original, thumbnail, 'photo')
+        assert original.read_bytes() == source
+        assert thumbnail.read_bytes() == expected.getvalue()

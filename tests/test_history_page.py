@@ -109,3 +109,26 @@ def test_confirmed_site_upload_and_edits_match_individual_rendering(messaging,ar
     actual=client.get(url).json['items']
     assert actual==individual(archive,'-1001',ids)
     assert actual[0]['text']=='Changed' and actual[0]['site_revision']==1
+
+
+def test_history_reuses_lookahead_and_checks_for_more_only_after_album_extension(archive):
+    for mid in (1, 2, 4, 5, 6):
+        archive.ingest('-1001', message(mid, album_id='album' if mid in (1, 2) else None))
+    archive.ingest('-1002', message(3))
+    archive.delete_messages('-1001', [4])
+    queries = []
+    def counted(c, cur, statement, params, context, many):
+        if 'FROM telegram_messages' in statement:
+            queries.append(statement)
+
+    event.listen(archive.engine, 'before_cursor_execute', counted)
+    try:
+        # After deletion, lookahead skips the missing row and the other group.
+        page = archive.history('-1001', limit=2)
+        assert [m['id'] for m in page['items']] == [5, 6] and page['more']
+        assert len(queries) == 1
+        tail = archive.history('-1001', before=5, limit=1)
+        assert [m['id'] for m in tail['items']] == [1, 2] and not tail['more']
+        assert not archive.history('-1001', before=1)['more']
+    finally:
+        event.remove(archive.engine, 'before_cursor_execute', counted)

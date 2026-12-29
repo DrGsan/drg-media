@@ -61,14 +61,14 @@ class Progress:
         with self.lock:
             gid = item['group_id']
             with self.archive.engine.connect() as c:
-                rows = [dict(r) for r in c.execute(select(media.c.id, media.c.identity, media.c.state)
-                    .where(media.c.group_id == gid, media.c.state != 'paused')).mappings()]
+                pending = {mid: identity for mid, identity in c.execute(select(media.c.id, media.c.identity)
+                    .where(media.c.group_id == gid, media.c.state.not_in(('paused', 'ready'))))}
             group = self.data['groups'].setdefault(gid, {})
             batch = group.get('batch', {})
             members = batch.get('members', {})
-            if not any(r['state'] != 'ready' and members.get(r['id']) == r['identity'] for r in rows):
+            if not any(members.get(mid) == identity for mid, identity in pending.items()):
                 batch = {'members': {}, 'started_at': time.time()}
-            batch['members'].update({r['id']: r['identity'] for r in rows if r['state'] != 'ready'})
+            batch['members'].update(pending)
             group['batch'] = batch
             group['current'] = dict(id=item['id'], stage='metadata', bytes=0, total=item['size'], speed=0)
             self.current = gid

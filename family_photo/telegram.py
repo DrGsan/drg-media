@@ -840,7 +840,8 @@ def make_thumbnail(source, target, kind):
             check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         with Image.open(source) as image:
-            image = ImageOps.exif_transpose(image)
+            # This decoder is private to the preview. Avoid copying a full-size frame.
+            ImageOps.exif_transpose(image, in_place=True)
             image.thumbnail((640, 640))
             image.convert("RGB").save(target, "JPEG", quality=82)
 

@@ -2,6 +2,10 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.14] — 2026-12-29 — Media history and worker performance
+
+- Reduce the memory used to make photo previews. Skip finished files when resuming a transfer batch and avoid an extra lookup when paging through messages.
+
 ## [1.14.13] — 2026-12-29 — Download ranges
 
 - Use the same byte range handling for archived media, chat attachments and ZIP exports. Preserve download headers, playback seeking and support for resuming downloads.
