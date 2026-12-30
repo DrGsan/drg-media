@@ -29,7 +29,6 @@ Telegram content and sessions are user-supplied. Optional Redis/S3 servers are e
 | idna | 3.20 | BSD-3-Clause |
 | itsdangerous | 2.2.0 | License :: OSI Approved :: BSD License |
 | jmespath | 1.1.0 | License :: OSI Approved :: MIT License |
-| packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |
 | pillow | 13.0.0 | MIT-CMU |
 | psycopg-binary | 3.3.11 | LGPL-3.0-only |
 | psycopg | 3.3.11 | LGPL-3.0-only |

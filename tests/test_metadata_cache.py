@@ -13,7 +13,7 @@ from family_photo.api import create_app
 from family_photo.archive import Archive
 from family_photo.config import Config
 from family_photo.db import database, expirations, group_management, messages, site_parts, site_sends
-from family_photo.metadata_cache import MetadataCache, REVISION_ID
+from family_photo.metadata_cache import REVISION_ID
 
 
 class FakeRedis:

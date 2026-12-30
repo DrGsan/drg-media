@@ -8,8 +8,7 @@ from email.policy import default
 
 import httpx
 from PIL import Image
-from sqlalchemy import select
-from family_photo.bot_profile import BotProfile, NAME, NAMES, DESCRIPTION, DESCRIPTIONS, KEY, avatar, same_avatar
+from family_photo.bot_profile import BotProfile, NAME, NAMES, DESCRIPTIONS, KEY, avatar, same_avatar
 from family_photo.db import group_management
 
 

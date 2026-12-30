@@ -1,5 +1,4 @@
 import asyncio
-import io
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -9,7 +8,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 from telethon import types
-from conftest import message, photo
+from conftest import photo
 from family_photo.db import media, export_files
 from family_photo.telegram import normalize, make_thumbnail
 from family_photo.animations import classify

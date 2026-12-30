@@ -1,7 +1,7 @@
 """Geometry is persisted once, returned in batch and never read from objects per file."""
 import io,json
 from PIL import Image
-from sqlalchemy import select,event
+from sqlalchemy import select
 from conftest import message
 from family_photo.db import media,site_uploads
 from family_photo.preview_dimensions import backfill,dimensions,image_dimensions

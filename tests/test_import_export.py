@@ -1,6 +1,5 @@
 from dataclasses import replace
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -199,7 +198,6 @@ def test_html_bursts_include_one_second_video_gap_and_split_at_ten():
 def test_cli_import_registers_new_export_after_existing_registry(config,archive,client,exported,monkeypatch):
     from family_photo.cli import main
     from family_photo.config import Config
-    from family_photo.group_management import Registry
     import sys
     monkeypatch.setattr(Config,'from_env',lambda:config)
     monkeypatch.setattr(sys,'argv',['family-photo','import-export',str(exported)])

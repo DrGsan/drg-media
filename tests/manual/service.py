@@ -1,11 +1,10 @@
 import os
-import sys
 import tempfile
 from pathlib import Path
 from sqlalchemy import select
 site_root=Path(os.getenv('FP_SITE_REPO', str(Path(__file__).resolve().parents[3]/'drg-space')))
 from family_photo.config import Config
-from family_photo.db import database,media,outbox
+from family_photo.db import database,media
 from family_photo.objects import Objects
 from family_photo.archive import Archive
 from family_photo.api import create_app

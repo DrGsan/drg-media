@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 from sqlalchemy import select
 from conftest import message
-from family_photo.db import bot_access,site_sends,site_uploads,site_parts,groups,messages
+from family_photo.db import bot_access,site_sends,site_uploads,site_parts,groups
 from family_photo.site_messaging import MessagingError,EDIT_SECONDS
 from family_photo.group_management import PERIOD
 

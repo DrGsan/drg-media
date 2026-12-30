@@ -1,14 +1,12 @@
 import asyncio
-import json
-import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import pytest
-from sqlalchemy import select, func
+from sqlalchemy import select
 from conftest import photo, message
 from family_photo.api import create_app
-from family_photo.db import groups, messages, media, outbox, people, emoji_assets, group_profiles, garbage
+from family_photo.db import messages, media, outbox, people, emoji_assets, group_profiles
 from family_photo.group_management import Registry, ManagedConfig, GroupInactive, PERIOD
 from family_photo.telegram import Synchronizer, send_outbox
 

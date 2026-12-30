@@ -1,7 +1,7 @@
 from dataclasses import replace
 import pytest
 from sqlalchemy import select
-from family_photo.db import media, outbox
+from family_photo.db import media
 from family_photo.api import create_app
 from conftest import message,photo
 

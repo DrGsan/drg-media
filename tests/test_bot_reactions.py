@@ -2,12 +2,11 @@ import asyncio
 import json
 import time
 import httpx
-import pytest
 from sqlalchemy import select
 from conftest import message
 from test_site_messaging import messaging,ACTOR,OTHER,GID
-from family_photo.site_reactions import BotReactions,winner,key
-from family_photo.db import group_management,bot_access
+from family_photo.site_reactions import BotReactions,winner
+from family_photo.db import group_management
 from family_photo.group_management import PERIOD
 
 THIRD='c'*32

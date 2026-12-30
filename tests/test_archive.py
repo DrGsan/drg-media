@@ -1,6 +1,5 @@
 import asyncio
 import io
-import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,8 +9,8 @@ import httpx
 import pytest
 from sqlalchemy import select, func
 from family_photo.archive import Archive
-from family_photo.db import messages, media, groups, outbox, garbage, metadata
-from family_photo.telegram import Synchronizer, send_outbox, normalize, ephemeral
+from family_photo.db import messages, media, outbox, garbage, metadata
+from family_photo.telegram import Synchronizer, send_outbox, normalize
 from family_photo.objects import Objects
 from conftest import message, photo
 

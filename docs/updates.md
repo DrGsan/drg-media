@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.15
+
+Rebuild the image and update the API and worker together with the existing Compose project, overrides, environment and volumes. No database or settings changes are required. The standard threaded worker and archive format are unchanged.
+
 ## 1.14.14
 
 Rebuild the image and update the API and worker together using the existing Compose project, overrides, environment and volumes. No database migration or configuration changes are required. The archive format and API v1 are unchanged.

@@ -2,7 +2,6 @@ import asyncio
 import io
 import json
 import subprocess
-import time
 import uuid
 from types import SimpleNamespace
 from datetime import datetime,timezone
@@ -12,7 +11,7 @@ import pytest
 from sqlalchemy import select
 from telethon.tl import types
 from test_site_messaging import messaging,send,echo,ACTOR,GID
-from family_photo.db import bot_access,site_uploads,site_parts
+from family_photo.db import bot_access,site_uploads
 from family_photo.site_messaging import MessagingError
 from family_photo.telegram import normalize
 

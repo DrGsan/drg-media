@@ -1,7 +1,6 @@
 import asyncio
 
 from family_photo.queue_polling import IdlePoller
-from conftest import photo
 from test_site_messaging import messaging
 
 

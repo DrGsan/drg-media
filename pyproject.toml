@@ -10,8 +10,9 @@ license = "Elastic-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
-  "Flask>=3.1,<4", "SQLAlchemy>=2.0,<3", "Telethon>=1.42,<2",
-  "httpx>=0.28,<1", "boto3>=1.40,<2", "Pillow>=13,<14",
+  "Flask>=3.1,<4", "Werkzeug>=3.1.9,<4", "SQLAlchemy>=2.0,<3",
+  "Telethon>=1.42,<2", "httpx>=0.28,<1", "Pillow>=13,<14",
+  "boto3>=1.40,<2", "botocore>=1.43.114,<2",
   "psycopg[binary]>=3.3.11,<4", "gunicorn>=23,<28",
   "certifi>=2026.10.23", "pyasn1>=0.6.5,<0.7",
 ]

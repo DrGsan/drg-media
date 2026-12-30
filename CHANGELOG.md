@@ -2,6 +2,10 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.15] — 2026-12-30 — Server image dependencies
+
+- Remove an unused Python package from the API and worker image. The archive format and client compatibility stay the same.
+
 ## [1.14.14] — 2026-12-29 — Media history and worker performance
 
 - Reduce the memory used to make photo previews. Skip finished files when resuming a transfer batch and avoid an extra lookup when paging through messages.

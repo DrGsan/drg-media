@@ -1,6 +1,5 @@
 """Meter real Telethon RPC sends with a fake server/clock, never Telegram."""
 import asyncio
-import json
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
