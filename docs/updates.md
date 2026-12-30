@@ -1,5 +1,9 @@
 # Updates and compatibility
 
+## 1.14.16
+
+Rebuild the API and worker together with `docker compose up -d --build --no-deps api worker` using the existing project, overrides, environment and volumes. Allow the previous worker to stop before starting its replacement. No database migration or configuration changes are required. The archive format and API v1 are unchanged.
+
 ## 1.14.15
 
 Rebuild the image and update the API and worker together with the existing Compose project, overrides, environment and volumes. No database or settings changes are required. The standard threaded worker and archive format are unchanged.

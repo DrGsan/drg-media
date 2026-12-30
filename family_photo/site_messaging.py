@@ -4,7 +4,7 @@ import json
 import re
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import httpx
@@ -20,6 +20,26 @@ PAUSE_KEY='site-bot-pause'
 
 class MessagingError(ValueError):
     def __init__(self,reason,status=409):self.reason,self.status=reason,status;super().__init__(reason)
+
+
+class PayloadUnavailable(Exception):
+    """The outgoing payload could not be staged before contacting Telegram."""
+
+
+@contextmanager
+def staging_payload():
+    # Keep this scope strictly before POST. Once delivery may have started,
+    # transport failures must keep their normal ambiguous-delivery semantics.
+    from botocore import exceptions as s3
+    try:
+        yield
+    except s3.ClientError as error:
+        status = error.response.get('ResponseMetadata', {}).get('HTTPStatusCode', 0)
+        if status not in (408, 429) and status < 500:
+            raise
+        raise PayloadUnavailable from error
+    except (OSError, s3.ConnectionError, s3.HTTPClientError, s3.IncompleteReadError) as error:
+        raise PayloadUnavailable from error
 
 
 def render_message(text,author):
@@ -512,7 +532,8 @@ class SiteMessaging:
             raw=c.execute(select(bot_access.c.value).where(bot_access.c.group_id==job['group_id'])).scalar();bot_id=json.loads(raw)['bot_id']
             job.update(state='editing' if editing else 'sending',error=None);self.save(c,job)
         try:
-            text=self.archive.objects.read_json(job['pending_key'] if editing else job['content_key'])['text']
+            with staging_payload():
+                text=self.archive.objects.read_json(job['pending_key'] if editing else job['content_key'])['text']
             async with httpx.AsyncClient(timeout=60,follow_redirects=False) as default:
                 client=http or default
                 start=0 if editing else job['next_part'];count=1 if editing else max(1,len(job['attachments'])+int(job.get('recording_header',False)))
@@ -538,8 +559,13 @@ class SiteMessaging:
                         # Spooled on disk and removed even after cancellation/crash.
                         with self.archive.objects.workspace() as root:
                             path=Path(root)/'upload'
-                            with path.open('wb') as output:
-                                for chunk in self.archive.objects.read(file['object_key']):output.write(chunk)
+                            with staging_payload(), path.open('wb') as output:
+                                for chunk in self.archive.objects.read(file['object_key']):
+                                    if output.tell() + len(chunk) > value['size']:
+                                        raise PayloadUnavailable
+                                    output.write(chunk)
+                                if output.tell() != value['size']:
+                                    raise PayloadUnavailable
                             upload_name=value['name'];upload_mime=value['mime']
                             if value['kind']=='voice' and value['mime']=='audio/webm':
                                 # Telegram voice accepts Opus/Ogg or M4A; keep the uploaded original.
@@ -580,7 +606,7 @@ class SiteMessaging:
                             job['message_ids'].append(mid);job.update(next_part=index+1,state='delivered' if index+1==count else 'sending')
                             job.setdefault('sent_at',int(remote.get('date',time.time())))
                         self.save(c,job)
-        except (httpx.ConnectError,httpx.ConnectTimeout):
+        except (PayloadUnavailable,httpx.ConnectError,httpx.ConnectTimeout):
             with self.archive.transaction() as c:
                 job=self.get(jid,c);job.update(state='edit_queued' if editing else 'queued',retry_at=int(time.time())+30);self.save(c,job)
         except Exception as error:

@@ -2,6 +2,11 @@
 
 Application versions are independent of DrG Space; `api_version=1` is the integration protocol. Preview changes are consolidated into their stable release. Versions before 1.0.0 describe retrospective development milestones rather than separately published releases.
 
+## [1.14.16] — 2026-12-30 — Reliable delivery and shutdown
+
+- Check attachment size before sending and retry temporary storage failures during preparation. Messages with unconfirmed delivery still require review.
+- Let the worker finish active storage operations and disconnect from Telegram during a normal shutdown.
+
 ## [1.14.15] — 2026-12-30 — Server image dependencies
 
 - Remove an unused Python package from the API and worker image. The archive format and client compatibility stay the same.

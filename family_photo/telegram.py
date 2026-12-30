@@ -28,6 +28,17 @@ HISTORY_CHECK_SECONDS = 300
 PROFILE_CHECK_SECONDS = 300
 
 
+async def _worker_thread(function, *args):
+    # Cancelling an asyncio wait cannot stop a running thread. Keep the
+    # workspace, object lease and DB pool alive until that one operation ends.
+    operation = asyncio.create_task(asyncio.to_thread(function, *args))
+    try:
+        return await asyncio.shield(operation)
+    except asyncio.CancelledError:
+        await asyncio.gather(operation, return_exceptions=True)
+        raise
+
+
 class DownloadDeferred(Exception):
     """An untouched file gets another turn after other queued media."""
     def __init__(self, reason='TelegramRateLimit'):
@@ -504,7 +515,7 @@ class Synchronizer(TelegramDetails):
                     stage='storage'
                     if not item.get('object_key'):
                         self.progress.stage('upload', Path(path).stat().st_size)
-                        await asyncio.to_thread(self.archive.objects.put_file, key, path, item['mime'],
+                        await _worker_thread(self.archive.objects.put_file, key, path, item['mime'],
                                                 lambda size: self.progress.transfer(size, delta=True))
                     # Persist the original before a video-sticker conversion;
                     # a failed preview retries locally, without another TG download.
@@ -514,10 +525,10 @@ class Synchronizer(TelegramDetails):
                     stage='preview'
                     self.progress.stage('preview')
                     try:
-                        await asyncio.to_thread(make_thumbnail, Path(path), thumbnail, item["kind"])
+                        await _worker_thread(make_thumbnail, Path(path), thumbnail, item["kind"])
                         if thumbnail.exists():
                             candidate = uploads.enter_context(self.archive.upload('thumbnails'))
-                            await asyncio.to_thread(self.archive.objects.put_file, candidate, thumbnail, "audio/mp4" if item["kind"] in {"voice", "audio"} else "image/webp" if item['kind']=='sticker' else "image/jpeg")
+                            await _worker_thread(self.archive.objects.put_file, candidate, thumbnail, "audio/mp4" if item["kind"] in {"voice", "audio"} else "image/webp" if item['kind']=='sticker' else "image/jpeg")
                             thumb_key = candidate
                     except Exception:
                         if item['kind']=='sticker' and item['mime']=='video/webm':raise
@@ -710,17 +721,17 @@ class Synchronizer(TelegramDetails):
     async def maintenance_loop(self):
         while True:
             try:
-                await asyncio.to_thread(self.archive.expire_messages)
+                await _worker_thread(self.archive.expire_messages)
                 registry = getattr(self.archive, 'registry', None)
                 if registry:
                     active=set(self.config.archive_group_ids)
                     for key in list(self.sources):
                         if key[0] not in active:self.sources.pop(key,None)
-                    await asyncio.to_thread(registry.maintenance)
+                    await _worker_thread(registry.maintenance)
                 await self.discover_groups()
-                result = await asyncio.to_thread(self.archive.collect_garbage)
-                result.update(await asyncio.to_thread(self.archive.objects.clean_temporary))
-                checkpoints = await asyncio.to_thread(self.clean_downloads)
+                result = await _worker_thread(self.archive.collect_garbage)
+                result.update(await _worker_thread(self.archive.objects.clean_temporary))
+                checkpoints = await _worker_thread(self.clean_downloads)
                 for field, value in checkpoints.items(): result[field] = result.get(field, 0) + value
                 self.progress.cleaned(result)
             except Exception as error:
@@ -862,9 +873,11 @@ async def send_outbox(config, archive, http=None):
         if not result.rowcount:
             return
     state, error, mid, retry_at = "uncertain", None, None, 0
+    from .site_messaging import PayloadUnavailable, render_message, staging_payload
     try:
-        from .site_messaging import render_message
-        rendered,entities=render_message(archive.objects.read_json(row["content_key"])["text"],row["author"])
+        with staging_payload():
+            text = archive.objects.read_json(row["content_key"])["text"]
+        rendered,entities=render_message(text,row["author"])
         body = {"chat_id": config.telegram_id(row["group_id"]), "text": rendered,"entities":entities}
         if row["reply_to"]:
             body["reply_parameters"] = {"message_id": row["reply_to"], "allow_sending_without_reply": False}
@@ -879,7 +892,7 @@ async def send_outbox(config, archive, http=None):
             state, error = "failed", "telegram_rejected"
         else:
             error = "delivery_unknown"
-    except (httpx.ConnectError, httpx.ConnectTimeout):
+    except (PayloadUnavailable, httpx.ConnectError, httpx.ConnectTimeout):
         state, retry_at = "queued", int(time.time()) + 30
     except Exception:
         error = "delivery_unknown"

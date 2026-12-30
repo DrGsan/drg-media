@@ -110,8 +110,9 @@ def test_edit_is_owner_only_revision_checked_and_confirmed_before_publishing(mes
     with pytest.raises(MessagingError,match='edit_expired'):value.edit(GID,ACTOR,mid,'Поздно',1,'edit-2')
 
 
-def test_ambiguous_send_never_retries_automatically(messaging):
-    value,bot=messaging;job=send(value);bot.failure=httpx.ReadTimeout('private response omitted')
+@pytest.mark.parametrize('error', [httpx.ReadTimeout, TimeoutError])
+def test_ambiguous_send_never_retries_automatically(messaging, error):
+    value,bot=messaging;job=send(value);bot.failure=error('private response omitted')
     asyncio.run(value.tick(bot));asyncio.run(value.tick(bot))
     assert value.get(job['id'])['state']=='uncertain'
     assert len([call for call in bot.calls if call[0]=='sendMessage'])==1
@@ -383,3 +384,66 @@ def test_visual_upload_dimensions_survive_idempotent_retry_and_history(messaging
     job=send(value,files=[fid]);asyncio.run(value.tick(bot));job=value.get(job['id']);echo(archive,job)
     page=client.get('/v1/groups/'+GID+'/messages').json['items']
     assert (page[0]['media'][0]['width'],page[0]['media'][0]['height'])==(360,640)
+
+
+@pytest.mark.parametrize('fault', ['timeout', 'truncated'])
+def test_attachment_storage_interruption_resumes_at_unsent_part(messaging, archive, monkeypatch, fault):
+    value, bot = messaging
+    first = upload(value, b'first')
+    second = upload(value, b'second')
+    job = send(value, files=[first['id'], second['id']])
+    with archive.engine.connect() as c:
+        key = c.execute(select(site_uploads.c.object_key).where(site_uploads.c.id == second['id'])).scalar_one()
+    read = archive.objects.read
+
+    def interrupted(name, *args, **kwargs):
+        if name != key:
+            yield from read(name, *args, **kwargs)
+            return
+        yield b'sec'
+        if fault == 'timeout':
+            raise TimeoutError('storage stream interrupted')
+
+    with monkeypatch.context() as outage:
+        outage.setattr(archive.objects, 'read', interrupted)
+        asyncio.run(value.tick(bot))
+    pending = value.get(job['id'])
+    assert pending['state'] == 'queued' and pending['retry_at'] > time.time()
+    assert pending['next_part'] == 1 and pending['message_ids'] == [101]
+    assert bot.file == b'first'
+    asyncio.run(value.tick(bot))
+    assert bot.mid == 101
+    monkeypatch.setattr(time, 'time', lambda: pending['retry_at'] + 1)
+    asyncio.run(value.tick(bot))
+    done = value.get(job['id'])
+    assert done['state'] == 'delivered' and done['message_ids'] == [101, 102]
+    assert bot.file == b'second'
+
+
+def test_storage_retry_after_api_restart_rechecks_permissions(messaging, archive, monkeypatch, config):
+    from botocore.exceptions import ClientError
+    from family_photo.api import create_app
+
+    value, bot = messaging
+    job = send(value)
+
+    def unavailable(key):
+        raise ClientError({'Error': {'Code': 'ServiceUnavailable'},
+                           'ResponseMetadata': {'HTTPStatusCode': 503}}, 'GetObject')
+
+    with monkeypatch.context() as outage:
+        outage.setattr(archive.objects, 'read_json', unavailable)
+        asyncio.run(value.send(job['id'], bot))
+    queued = value.get(job['id'])
+    assert queued['state'] == 'queued' and queued['retry_at'] > time.time()
+    restarted = create_app(config)
+    try:
+        retry = restarted.extensions['site_messaging']
+        monkeypatch.setattr(retry.profile, 'tick', AsyncMock())
+        retry.sync_permissions({'revision': 2, 'actors': {}})
+        monkeypatch.setattr(time, 'time', lambda: queued['retry_at'] + 1)
+        asyncio.run(retry.tick(bot))
+        assert retry.get(job['id'])['state'] == 'failed'
+        assert not any(method.startswith('send') for method, _ in bot.calls)
+    finally:
+        restarted.extensions['archive'].engine.dispose()

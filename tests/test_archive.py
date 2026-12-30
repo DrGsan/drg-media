@@ -282,3 +282,24 @@ def test_history_page_keeps_whole_album_and_exact_reply_message_ids(archive):
     assert [m['id'] for m in previous['items']]==[1,2,3] and not previous['more']
     archive.delete_messages('-1001',[8])
     assert 8 not in [m['id'] for m in archive.history('-1001',limit=5)['items']]
+
+
+def test_outbox_retries_storage_outage_before_post(config, archive, monkeypatch):
+    archive.enqueue('-1001', 'actor', 'Мария', 'request-1', 'Привет')
+    http = AsyncMock()
+    http.post.return_value = httpx.Response(200, json={'ok': True, 'result': {'message_id': 15}})
+    with monkeypatch.context() as outage:
+        def unavailable(key):
+            raise TimeoutError('object store unavailable')
+        outage.setattr(archive.objects, 'read_json', unavailable)
+        asyncio.run(send_outbox(config, archive, http))
+    with archive.engine.connect() as c:
+        row = c.execute(select(outbox)).mappings().one()
+    assert row['state'] == 'queued' and row['retry_at'] > 0
+    asyncio.run(send_outbox(config, archive, http))
+    http.post.assert_not_awaited()
+    monkeypatch.setattr('time.time', lambda: row['retry_at'] + 1)
+    asyncio.run(send_outbox(config, archive, http))
+    http.post.assert_awaited_once()
+    with archive.engine.connect() as c:
+        assert c.execute(select(outbox.c.state)).scalar_one() == 'delivered'

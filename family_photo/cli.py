@@ -5,6 +5,7 @@ import logging
 import json
 import os
 import secrets
+import signal
 from contextlib import contextmanager
 
 from .config import Config
@@ -28,6 +29,7 @@ def worker_lock(config):
 async def telegram_command(config, command):
     from .telegram import telegram_client, Synchronizer
     client = telegram_client(config)
+    archive = None
     try:
         if command == "login":
             await client.start()
@@ -49,7 +51,34 @@ async def telegram_command(config, command):
             archive.objects.config = config
             await Synchronizer(config, archive, client).run()
     finally:
-        await client.disconnect()
+        try:
+            await client.disconnect()
+        finally:
+            if archive is not None:
+                archive.engine.dispose()
+
+
+async def run_worker(config):
+    # Docker sends SIGTERM to PID 1. Cancel once so the worker can unwind
+    # downloads and maintenance, disconnect Telegram and release its lock.
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+    stopping = False
+
+    def stop():
+        nonlocal stopping
+        if not stopping:
+            stopping = True
+            task.cancel()
+
+    loop.add_signal_handler(signal.SIGTERM, stop)
+    try:
+        await telegram_command(config, "worker")
+    except asyncio.CancelledError:
+        if not stopping:
+            raise
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
 
 
 def main():
@@ -96,7 +125,10 @@ def main():
         create_app(config).run(host="127.0.0.1", port=8090)
     else:
         with worker_lock(config):
-            asyncio.run(telegram_command(config, args.command))
+            if args.command == "worker":
+                asyncio.run(run_worker(config))
+            else:
+                asyncio.run(telegram_command(config, args.command))
 
 
 if __name__ == "__main__":

@@ -112,3 +112,40 @@ def test_new_confirmed_bytes_reset_the_consecutive_failure_count(config,archive,
     saved=row(archive)
     assert saved['state']=='ready' and saved['attempts']==0
     assert b''.join(archive.objects.read(saved['object_key']))==body
+
+
+def test_shutdown_keeps_upload_lease_until_storage_thread_finishes(config, archive, monkeypatch):
+    from threading import Event
+
+    yield_once = asyncio.sleep
+    make, _ = prepare(config, archive, monkeypatch, lambda *_: types.upload.File(
+        type=types.storage.FileUnknown(), mtime=0, bytes=b'data'))
+
+    async def run():
+        sync, client = make()
+        loop = asyncio.get_running_loop()
+        started = loop.create_future()
+        release = Event()
+
+        def hold_upload(key, path, *args):
+            loop.call_soon_threadsafe(started.set_result, key)
+            assert release.wait(5)
+
+        monkeypatch.setattr(archive.objects, 'put_file', hold_upload)
+        task = asyncio.create_task(sync.downloads())
+        try:
+            key = await asyncio.wait_for(started, 5)
+            task.cancel()
+            await yield_once(0)
+            with archive.objects.lease(key, blocking=False) as acquired:
+                assert not acquired
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            client.session.close()
+        assert task.cancelled()
+        with archive.objects.lease(key, blocking=False) as acquired:
+            assert acquired
+        assert row(archive)['object_key'] is None
+
+    asyncio.run(run())
